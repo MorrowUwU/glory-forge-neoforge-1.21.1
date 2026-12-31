@@ -249,7 +249,6 @@ public final class VanillaWeaponBehavior {
         level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.ARROW_SHOOT, SoundSource.PLAYERS,
                 1.0f, 1.0f / (player.getRandom().nextFloat() * 0.4f + 1.2f) + power * 0.5f);
         EquipmentSlot slot = handSlot(player.getUsedItemHand());
-        com.morrow.glorymod.polish.PolishCharge.onDurabilityLost(stack, 1, player);
         stack.hurtAndBreak(1, player, slot);
         player.awardStat(Stats.ITEM_USED.get(stack.getItem()));
     }
@@ -364,7 +363,6 @@ public final class VanillaWeaponBehavior {
             }
         }
         stack.set(DataComponents.CHARGED_PROJECTILES, ChargedProjectiles.EMPTY);
-        com.morrow.glorymod.polish.PolishCharge.onDurabilityLost(stack, 1, player);
         stack.hurtAndBreak(1, player, slot);
         level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.CROSSBOW_SHOOT,
                 SoundSource.PLAYERS, 1.0f, 1.0f / (player.getRandom().nextFloat() * 0.5f + 1.5f)
@@ -398,7 +396,6 @@ public final class VanillaWeaponBehavior {
                 WeaponStats stats = stack.get(ModDataComponents.WEAPON_STATS.get());
                 float attack = (float) (stats != null ? stats.attribute("attack", 8.0) : 8.0);
                 player.startAutoSpinAttack(20, attack, stack);
-                com.morrow.glorymod.polish.PolishCharge.onDurabilityLost(stack, 1, player);
         stack.hurtAndBreak(1, player, slot);
                 serverLevel.playSound(null, player.getX(), player.getY(), player.getZ(),
                         SoundEvents.TRIDENT_RIPTIDE_1.value(), SoundSource.PLAYERS, 1.0f, 1.0f);
@@ -411,7 +408,6 @@ public final class VanillaWeaponBehavior {
             return;
         }
         // 先在原物品扣 1 耐久，再把副本交给投掷实体：捡回时保留打磨/宝石/铭文/耐久损耗/附魔等全部组件
-        com.morrow.glorymod.polish.PolishCharge.onDurabilityLost(stack, 1, player);
         stack.hurtAndBreak(1, player, slot);
         ItemStack forEntity = stack.copyWithCount(1);
         ThrownTrident trident = new ThrownTrident(level, player, forEntity);
@@ -476,7 +472,6 @@ public final class VanillaWeaponBehavior {
         };
         EquipmentSlot slot = attacker instanceof Player p && p.getOffhandItem() == stack
                 ? EquipmentSlot.OFFHAND : EquipmentSlot.MAINHAND;
-        com.morrow.glorymod.polish.PolishCharge.onDurabilityLost(stack, cost, attacker);
         stack.hurtAndBreak(cost, attacker, slot);
     }
 

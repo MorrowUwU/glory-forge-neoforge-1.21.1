@@ -223,13 +223,22 @@ public final class AssemblyService {
             }
         }
         if(quality<0){success.run();return;}
+        // docs/54-E：复杂度 → 材料品级门槛；不足时品质上限打折并把各部件完整度上限按同一倍率下调（只降不升）
+        List<PartState> forgeParts = session.parts();
+        var gradeChecks = com.morrow.glorymod.material.MaterialGradeRules.evaluateAll(
+                session.blueprint().orElse(null), forgeParts);
+        float gradeFactor = com.morrow.glorymod.material.MaterialGradeRules.minFactor(gradeChecks);
+        if (gradeFactor < 1f) {
+            quality = Math.min(quality, gradeFactor);
+            forgeParts = com.morrow.glorymod.material.MaterialGradeRules.applyIntegrity(forgeParts, gradeChecks);
+        }
         AttributeResolver.Result resolved = AttributeResolver.resolve(
-                session.parts(), session.weaponType(), quality);
+                forgeParts, session.weaponType(), quality);
         if (!resolved.ok()) {
             fail(player, be, "glory_forge.msg.invalid_material", "");
             return;
         }
-        ItemStack weapon = WeaponFactory.create(resolved.stats(), session.parts(), session.blueprintId(),
+        ItemStack weapon = WeaponFactory.create(resolved.stats(), forgeParts, session.blueprintId(),
                 session.revision(), session.blueprint(), session.handAnchorPartId(), session.handPoseOffset());
         if (weapon.isEmpty()) {
             fail(player, be, "bench.glory_forge.invalid", "");
@@ -245,7 +254,10 @@ public final class AssemblyService {
         }
         success.run();
         BenchEffects.signal(be, BenchEffects.DONE);
-        PacketDistributor.sendToPlayer(player, new S2CNoticePayload("glory_forge.msg.assembled", "", false));
+        String penaltyDetail = gradeFactor < 1f
+                ? com.morrow.glorymod.material.MaterialGradeRules.penaltyDetail(gradeChecks) : "";
+        PacketDistributor.sendToPlayer(player, new S2CNoticePayload("glory_forge.msg.assembled", penaltyDetail,
+                gradeFactor < 1f));
     }
 
     public static List<String> mergedRequiredSlots(WorkbenchSession session) {

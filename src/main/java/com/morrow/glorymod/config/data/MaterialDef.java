@@ -29,8 +29,19 @@ public record MaterialDef(
         List<String> tags,
         MiningSpec mining,
         AttributeBasis attributeBasis,
-        double density, int repairDurability, float integrityLoss, int gemSlots, int hardness
+        double density, int repairDurability, float integrityLoss, int gemSlots, int hardness,
+        int grade
 ) {
+    /** 兼容未声明 grade 的 16 参数构造器（grade=0，按 1 品处理）。 */
+    public MaterialDef(String displayName, Map<String, Integer> volumes, Map<String, ResourceLocation> items,
+                       Map<String, Double> attributes, List<SpecialBonusDef> specialBonuses, boolean allowFloating,
+                       Optional<ResourceLocation> texture, List<Float> tint, List<String> tags, MiningSpec mining,
+                       AttributeBasis attributeBasis, double density, int repairDurability, float integrityLoss,
+                       int gemSlots, int hardness) {
+        this(displayName, volumes, items, attributes, specialBonuses, allowFloating, texture, tint, tags, mining,
+                attributeBasis, density, repairDurability, integrityLoss, gemSlots, hardness, 0);
+    }
+    /** 兼容未声明 grade 的 12 参数构造器。 */
     public MaterialDef(String displayName, Map<String,Integer> volumes, Map<String,ResourceLocation> items,Map<String,Double> attributes,List<SpecialBonusDef> specialBonuses,boolean allowFloating,Optional<ResourceLocation> texture,List<Float> tint,List<String> tags,MiningSpec mining,AttributeBasis attributeBasis,double density){
         this(displayName,volumes,items,attributes,specialBonuses,allowFloating,texture,tint,tags,mining,attributeBasis,density,100,.05f,-1,2);
     }
@@ -119,6 +130,7 @@ public record MaterialDef(
         mining = mining == null ? MiningSpec.DEFAULT : mining;
         attributeBasis = attributeBasis == null ? AttributeBasis.DEFAULT : attributeBasis;
         if (!Double.isFinite(density) || density < 0.0) density = 0.0;
+        grade = Math.max(0, Math.min(5, grade));
     }
 
     public static final Codec<MaterialDef> CODEC = RecordCodecBuilder.create(instance -> instance.group(
@@ -139,6 +151,13 @@ public record MaterialDef(
             Codec.intRange(-1,32).optionalFieldOf("gemSlots",-1).forGetter(MaterialDef::gemSlots),
             Codec.intRange(0,10).optionalFieldOf("hardness",2).forGetter(MaterialDef::hardness)
     ).apply(instance, MaterialDef::new));
+
+    /** 设置材料品级（0..5，0 按 1 品处理）；数据包由 {@code GloryDataReloadListener.Materials} 解析 grade 字段后调用。 */
+    public MaterialDef withGrade(int newGrade) {
+        return new MaterialDef(displayName, volumes, items, attributes, specialBonuses, allowFloating, texture, tint,
+                tags, mining, attributeBasis, density, repairDurability, integrityLoss, gemSlots, hardness,
+                Math.max(0, Math.min(5, newGrade)));
+    }
 
     public double attribute(String name, double fallback) {
         return attributes.getOrDefault(name, fallback);

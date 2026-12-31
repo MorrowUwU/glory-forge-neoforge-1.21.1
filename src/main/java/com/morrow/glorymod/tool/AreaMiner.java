@@ -114,7 +114,7 @@ public final class AreaMiner {
             return; // 潜行时只精准挖单格，与砍树一致
         }
         ItemStack tool = player.getMainHandItem();
-        if (!(tool.getItem() instanceof ModularWeaponItem)) {
+        if (!(tool.getItem() instanceof ModularWeaponItem) || com.morrow.glorymod.craft.Care.broken(tool)) {
             return;
         }
         MiningProfile profile = tool.get(ModDataComponents.WEAPON_MINING.get());
@@ -147,26 +147,22 @@ public final class AreaMiner {
         }
 
         mining = true;
-        int broken = 0;
         try {
             for (BlockPos p : toBreak) {
-                if (tool.isEmpty()) {
+                // 每破坏一格立即扣 1 点耐久并检查损坏：避免耐久耗尽后仍免费连锁破坏剩余方块
+                if (tool.isEmpty() || com.morrow.glorymod.craft.Care.broken(tool)) {
                     break;
                 }
                 BlockState cur = level.getBlockState(p);
                 if (canChainBreak(tool, profile, cur, level, p)) {
-                    if (level.destroyBlock(p, true, player, Block.UPDATE_ALL)) {
-                        broken++;
+                    if (level.destroyBlock(p, true, player, Block.UPDATE_ALL)
+                            && player instanceof ServerPlayer sp) {
+                        tool.hurtAndBreak(1, sp, EquipmentSlot.MAINHAND);
                     }
                 }
             }
         } finally {
             mining = false;
-        }
-
-        if (broken > 0 && !tool.isEmpty() && player instanceof ServerPlayer sp) {
-            // 额外破坏的方块每个扣 1 点耐久（中心方块已由 mineBlock 按 Tool.damagePerBlock 扣除）
-            tool.hurtAndBreak(broken, sp, EquipmentSlot.MAINHAND);
         }
     }
 

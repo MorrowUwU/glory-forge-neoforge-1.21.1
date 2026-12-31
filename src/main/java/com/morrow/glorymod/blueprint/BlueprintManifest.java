@@ -20,8 +20,22 @@ public record BlueprintManifest(
         Map<String, ResourceLocation> slotTemplates,
         List<String> requiredSlots,
         List<String> parts,
-        String iconPng
+        String iconPng,
+        List<PartTemplateRef> partTemplates
 ) {
+    public BlueprintManifest {
+        partTemplates = partTemplates == null ? List.of() : List.copyOf(partTemplates);
+    }
+
+    /** 兼容旧 10 参构造（无自定义部件模板）。 */
+    public BlueprintManifest(int formatVersion, ResourceLocation id, String name, String author,
+                             ResourceLocation primaryWeaponType, List<BlueprintFormRef> forms,
+                             Map<String, ResourceLocation> slotTemplates, List<String> requiredSlots,
+                             List<String> parts, String iconPng) {
+        this(formatVersion, id, name, author, primaryWeaponType, forms, slotTemplates, requiredSlots,
+                parts, iconPng, List.of());
+    }
+
     public static final Codec<BlueprintManifest> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Codec.INT.fieldOf("formatVersion").forGetter(BlueprintManifest::formatVersion),
             ResourceLocation.CODEC.fieldOf("id").forGetter(BlueprintManifest::id),
@@ -32,6 +46,7 @@ public record BlueprintManifest(
             Codec.unboundedMap(Codec.STRING, ResourceLocation.CODEC).optionalFieldOf("slotTemplates", Map.of()).forGetter(BlueprintManifest::slotTemplates),
             Codec.STRING.listOf().optionalFieldOf("requiredSlots", List.of()).forGetter(BlueprintManifest::requiredSlots),
             Codec.STRING.listOf().optionalFieldOf("parts", List.of()).forGetter(BlueprintManifest::parts),
-            Codec.STRING.optionalFieldOf("iconPng", "").forGetter(BlueprintManifest::iconPng)
+            Codec.STRING.optionalFieldOf("iconPng", "").forGetter(BlueprintManifest::iconPng),
+            PartTemplateRef.CODEC.listOf().optionalFieldOf("partTemplates", List.of()).forGetter(BlueprintManifest::partTemplates)
     ).apply(instance, BlueprintManifest::new));
 }

@@ -51,6 +51,17 @@ public final class BlueprintValidator {
             }
         }
 
+        // 3.5) 形态 0（主形态）必须与 manifest.primaryWeaponType 一致；否则成品会出现“类型=剑、当前形态=斧”的自相矛盾
+        List<BlueprintFormRef> forms = m.forms();
+        if (!forms.isEmpty() && m.primaryWeaponType() != null) {
+            BlueprintFormRef firstForm = forms.get(0);
+            if (firstForm.weaponType() != null && !firstForm.weaponType().equals(m.primaryWeaponType())) {
+                issues.add(err(BlueprintError.INVALID_FORM, "manifest.forms[" + firstForm.formId() + "]",
+                        "first form weaponType '" + firstForm.weaponType()
+                                + "' must equal primaryWeaponType '" + m.primaryWeaponType() + "'"));
+            }
+        }
+
         // 4) 形态与切换动画
         for (BlueprintFormRef form : m.forms()) {
             if (form.switchAnimation().isEmpty()) {
@@ -80,6 +91,21 @@ public final class BlueprintValidator {
 
         if (p.budgetMb() <= 0) {
             issues.add(err(BlueprintError.INVALID_FILL, loc, "budgetMb must be > 0"));
+        }
+        // 预算必须覆盖几何体积：否则可用极少材料换取完整模型属性/攻击距离
+        if (p.budgetMb() > 0) {
+            com.morrow.glorymod.geometry.PartMeshData mesh = BlueprintEdits.partMesh(blueprint, p.id()).orElse(null);
+            BlueprintTransform tf = p.transform();
+            float sx = tf.scale().x(), sy = tf.scale().y(), sz = tf.scale().z();
+            if (mesh != null && finite(sx) && finite(sy) && finite(sz) && sx > 0 && sy > 0 && sz > 0) {
+                int minimum = p.allowFloating()
+                        ? BlueprintEdits.computeMaxBudgetMb(blueprint, p.id(), mesh, sx, sy, sz)
+                        : BlueprintEdits.computeBudgetMb(mesh, sx, sy, sz);
+                if (p.budgetMb() < minimum) {
+                    issues.add(err(BlueprintError.INVALID_BUDGET, loc,
+                            "budgetMb " + p.budgetMb() + " is below geometric volume " + minimum + "mb"));
+                }
+            }
         }
 
         // 槽位应在 manifest.slotTemplates 中声明（仅警告，允许模板扩展）

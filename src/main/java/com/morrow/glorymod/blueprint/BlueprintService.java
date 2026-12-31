@@ -118,7 +118,7 @@ public final class BlueprintService {
         }
         var m = bp.manifest();
         var nm = new BlueprintManifest(m.formatVersion(), m.id(), m.name(), m.author(), m.primaryWeaponType(),
-                List.copyOf(validForms), m.slotTemplates(), m.requiredSlots(), m.parts(), m.iconPng());
+                List.copyOf(validForms), m.slotTemplates(), m.requiredSlots(), m.parts(), m.iconPng(), m.partTemplates());
         return new Blueprint(nm, bp.parts(), bp.meshes(), bp.animations());
     }
 
@@ -186,6 +186,7 @@ public final class BlueprintService {
                 String draftPath = uniqueDraftPath(be, name) + "_" + Long.toHexString(System.currentTimeMillis() % 1_000_000L);
                 Blueprint bp = BlueprintEdits.createEmpty(
                         ResourceLocation.fromNamespaceAndPath("glory_forge", draftPath), name, wt);
+                bp = BlueprintEdits.withAuthor(bp, player.getGameProfile().getName()).orElse(bp);
                 be.setSession(be.session().withBlueprint(bp, List.of()));
                 BlueprintLibrary.saveToLibrary(bp);
                 notice(player, "glory_forge.msg.bp_created", name, false);
@@ -416,7 +417,25 @@ public final class BlueprintService {
             }
             case "remove_part" -> BlueprintEdits.removePart(bp, str(args, "partId", ""));
             case "set_parent" -> BlueprintEdits.setParent(bp, str(args, "partId", ""), optStr(args, "parent"));
-            case "set_budget" -> BlueprintEdits.withPartBudget(bp, str(args, "partId", ""), integer(args, "budgetMb", 1000));
+            // 体积预算已改为由几何自动计算：服务端不再接受手动改预算（旧协议/脚本传入一律拒绝）
+            case "set_budget" -> Optional.empty();
+            // 自定义部件模板与模板复制（docs/54-C）：绘制台与锻造台均可用；模板随蓝图 manifest 保存/同步
+            case "save_part_template" -> {
+                String pid = str(args, "partId", "");
+                var ps = current.part(pid);
+                List<BlueprintFill> runtimeFills = null;
+                if (ps != null && !ps.fills().isEmpty()) {
+                    runtimeFills = new ArrayList<>();
+                    for (var f : ps.fills()) {
+                        runtimeFills.add(new BlueprintFill(f.materialId(), f.volumeMb(),
+                                Optional.ofNullable(f.group()), Optional.ofNullable(f.form())));
+                    }
+                }
+                yield BlueprintEdits.savePartTemplate(bp, pid, runtimeFills);
+            }
+            case "copy_part_template" -> BlueprintEdits.copyPartTemplate(bp, str(args, "templateId", ""),
+                    integer(args, "count", 1));
+            case "remove_part_template" -> BlueprintEdits.removePartTemplate(bp, str(args, "templateId", ""));
             case "set_allow_floating" -> BlueprintEdits.withPartAllowFloating(bp, str(args, "partId", ""), bool(args, "allowFloating", false));
             case "set_slot" -> BlueprintEdits.withPartSlot(bp, str(args, "partId", ""), str(args, "slot", ""));
             case "set_part_template" -> BlueprintEdits.withPartTemplate(bp, str(args, "partId", ""),
@@ -644,7 +663,7 @@ public final class BlueprintService {
         }
         var m = bp.manifest();
         BlueprintManifest nm = new BlueprintManifest(m.formatVersion(), m.id(), m.name(), m.author(),
-                m.primaryWeaponType(), List.copyOf(forms), m.slotTemplates(), m.requiredSlots(), m.parts(), m.iconPng());
+                m.primaryWeaponType(), List.copyOf(forms), m.slotTemplates(), m.requiredSlots(), m.parts(), m.iconPng(), m.partTemplates());
         return Optional.of(new Blueprint(nm, bp.parts(), bp.meshes(), animations));
     }
 

@@ -186,6 +186,20 @@ class BlueprintEditsTest {
         assertTrue(BlueprintValidator.validate(withAxe).ok());
         assertTrue(BlueprintEdits.removeForm(withAxe, id("glory_forge:axe_form")).isPresent());
 
+        // 主形态（forms[0]）不允许删除；forms[0] 的武器类型必须与 primaryWeaponType 一致
+        BlueprintFormRef firstForm = withAxe.manifest().forms().get(0);
+        assertTrue(BlueprintEdits.removeForm(withAxe, firstForm.formId()).isEmpty(),
+                "primary form must not be removable");
+        List<BlueprintFormRef> wrongForms = new java.util.ArrayList<>(withAxe.manifest().forms());
+        wrongForms.set(0, new BlueprintFormRef(firstForm.formId(), id("glory_forge:axe"), firstForm.switchAnimation()));
+        BlueprintManifest bm = withAxe.manifest();
+        BlueprintManifest wrongPrimary = new BlueprintManifest(bm.formatVersion(), bm.id(), bm.name(), bm.author(),
+                bm.primaryWeaponType(), List.copyOf(wrongForms), bm.slotTemplates(), bm.requiredSlots(), bm.parts(), bm.iconPng());
+        BlueprintValidator.Result badForm = BlueprintValidator.validate(
+                new Blueprint(wrongPrimary, withAxe.parts(), withAxe.meshes(), withAxe.animations()));
+        assertFalse(badForm.ok());
+        assertTrue(badForm.issues().stream().anyMatch(i -> i.code() == BlueprintError.INVALID_FORM));
+
         // 编辑中间态（删掉必需槽位之一）可存会话 JSON，但 BlueprintValidator 报 REQUIRED_SLOT_MISSING
         String otherSlotPart = bp.partById(b).isPresent() ? b : a;
         Blueprint missingReq = BlueprintEdits.withRequiredSlot(bp, "nonexistent_slot", true);
@@ -193,5 +207,30 @@ class BlueprintEditsTest {
         assertTrue(BlueprintIO.fromJsonString(s).isPresent(), "草稿允许必需槽位暂缺");
         assertFalse(BlueprintValidator.validate(missingReq).ok());
         assertNull(BlueprintIO.fromJsonString("{\"bad\":1}").orElse(null));
+    }
+
+    @Test
+    void budgetBelowGeometryIsRejectedByEditValidatorAndImport() throws Exception {
+        Blueprint bp = BlueprintEdits.createStarter(id("glory_forge:budget_bp"), "BP", id("glory_forge:sword"));
+        String pid = bp.parts().get(0).part().id();
+        var mesh = BlueprintEdits.partMesh(bp, pid).orElseThrow();
+        int geometric = BlueprintEdits.computeBudgetMb(mesh, 1f, 1f, 1f);
+        assertTrue(geometric > 1, "starter cube should have positive geometric volume");
+        assertTrue(BlueprintEdits.withPartBudget(bp, pid, geometric).isPresent());
+        assertTrue(BlueprintEdits.withPartBudget(bp, pid, geometric - 1).isEmpty(),
+                "budget below geometric volume must be rejected");
+
+        Blueprint tampered = new Blueprint(bp.manifest(),
+                bp.parts().stream().map(e -> e.part().id().equals(pid)
+                        ? new PartEntry(e.path(), e.part().withBudgetMb(1)) : e).toList(),
+                bp.meshes(), bp.animations());
+        BlueprintValidator.Result result = BlueprintValidator.validate(tampered);
+        assertFalse(result.ok());
+        assertTrue(result.issues().stream().anyMatch(i -> i.code() == BlueprintError.INVALID_BUDGET));
+        BlueprintException ex = org.junit.jupiter.api.Assertions.assertThrows(BlueprintException.class,
+                () -> BlueprintIO.read(BlueprintIO.write(tampered)));
+        assertEquals(BlueprintError.INVALID_BUDGET, ex.error());
+        String json = BlueprintIO.toJsonString(tampered);
+        assertTrue(BlueprintIO.fromJsonString(json).isEmpty(), "snapshot JSON import must reject under-budget blueprint");
     }
 }

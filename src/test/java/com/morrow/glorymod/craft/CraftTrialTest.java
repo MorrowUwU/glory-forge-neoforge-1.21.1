@@ -183,4 +183,18 @@ class CraftTrialTest {
         Finish light = new Finish(1f, 0, "风羽", "", 2, 0.3f, 0.9f, 22, true, true);
         assertEquals(0.3f, light.lightness(), 1e-6f);
     }
+
+    @Test
+    void singleStepScratchSpotCompletesImmediately() {
+        Rules r = new Rules();
+        Trial p = trial("polish", 0, 3, r);
+        p.initPolish(0, new int[]{com.morrow.glorymod.polish.Blemishes.SCRATCH});
+        assertEquals(1, p.polishRequiredSteps(0), "scratch needs exactly one fine step");
+        assertEquals(1, p.polishSpotsLeft());
+        assertTrue(p.acceptPolish(com.morrow.glorymod.polish.PolishTools.FINE, 0, 200, r), "fine tool accepted");
+        assertEquals(1, p.pStage[0]);
+        assertTrue(p.polishSpotDone(0), "single-step spot is done once its only step is complete");
+        assertEquals(0, p.polishSpotsLeft(), "no spot should remain visible/clickable after completion");
+        assertEquals(1, p.polishPhase, "cleaning all spots moves straight to oiling");
+    }
 }

@@ -54,7 +54,7 @@ public final class TreeFeller {
             return; // 潜行禁用
         }
         ItemStack tool = player.getMainHandItem();
-        if (!(tool.getItem() instanceof ModularWeaponItem)) {
+        if (!(tool.getItem() instanceof ModularWeaponItem) || com.morrow.glorymod.craft.Care.broken(tool)) {
             return;
         }
         WeaponStats stats = tool.get(ModDataComponents.WEAPON_STATS.get());
@@ -80,7 +80,9 @@ public final class TreeFeller {
         felling = true;
         try {
             for (int i = 1; i < logs.size(); i++) {
-                if (tool.isEmpty()) {
+                // 银武的 damageItem 会把损伤夹在损坏线之前，物品永不 isEmpty；必须显式检查 broken，
+                // 否则耐久耗尽后仍会继续免费连锁破坏剩余原木。
+                if (tool.isEmpty() || com.morrow.glorymod.craft.Care.broken(tool)) {
                     break;
                 }
                 BlockPos pos = logs.get(i);

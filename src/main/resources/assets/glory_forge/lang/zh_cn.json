@@ -169,5 +169,15 @@
   "item.glory_forge.planishing_hammer": "平锤",
   "item.glory_forge.fine_whetstone": "细油石",
   "item.glory_forge.polishing_oil": "抛光油",
-  "item.glory_forge.cloth": "抹布"
+  "item.glory_forge.cloth": "抹布",
+  "tooltip.glory_forge.plan_author": "作者：%s",
+  "tooltip.glory_forge.plan_author_unknown": "佚名",
+  "tooltip.glory_forge.plan_stats": "形态 %s · 部件 %s · %s",
+  "tooltip.glory_forge.plan_ok": "校验通过",
+  "tooltip.glory_forge.plan_issues": "校验：%s 错误 / %s 警告",
+  "weapon_name.grade.perfect": "天工",
+  "weapon_name.grade.fine": "良工",
+  "weapon_name.grade.good": "精锻",
+  "weapon_name.grade.normal": "凡铸",
+  "weapon_name.form_suffix": "·%s形"
 }

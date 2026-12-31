@@ -243,6 +243,7 @@ public final class WeaponRefineService {
                 com.morrow.glorymod.weapon.WeaponReach.withReach(resolved.stats(), reach);
 
         int oldDamage = stack.getDamageValue();
+        int oldMaxDamage = Math.max(1, stack.getMaxDamage());
         stack.set(ModDataComponents.ASSEMBLY_PROGRESS.get(), nextProgress);
         stack.set(ModDataComponents.WEAPON_STATS.get(), nextStats);
         if (forms != null) {
@@ -250,7 +251,9 @@ public final class WeaponRefineService {
         }
         int maxDamage = (int) Math.max(1.0, Math.floor(nextStats.attribute("durability", 1.0)));
         stack.set(net.minecraft.core.component.DataComponents.MAX_DAMAGE, maxDamage);
-        stack.set(net.minecraft.core.component.DataComponents.DAMAGE, Math.min(oldDamage, Math.max(0, maxDamage - 1)));
+        // 耐久上限变化时按比例折算旧损伤：不会因换低耐久材料直接损坏，也不会把已损坏武器顺带修好
+        stack.set(net.minecraft.core.component.DataComponents.DAMAGE,
+                com.morrow.glorymod.craft.Care.resizeDamage(oldDamage, oldMaxDamage, maxDamage));
         com.morrow.glorymod.weapon.WeaponToolComponents.applyAll(stack, nextStats, nextParts);
         syncEnchantments(player, stack, nextParts);
 

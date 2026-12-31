@@ -126,7 +126,13 @@ public final class CraftServer {
     private Complexity.Info weaponComplexity(List<PartState> parts,boolean forge){
         List<Complexity.Part> list=new ArrayList<>();
         for(PartState p:parts){int[] vf=meshCounts(p,forge);list.add(new Complexity.Part(vf[0],vf[1],p.fills().size()));}
-        return Complexity.info(list,R.baseHits,R.complexityPerHit,R.partsPerHit,R.maxBaseHits);
+        // docs/54-D：蓝图声明的额外形态（不含主形态）各折算一个虚拟变形机构计入复杂度与基础锤数
+        int extraForms=0;
+        if(forge && bench!=null){
+            var bp=bench.session().blueprint().orElse(null);
+            if(bp!=null) extraForms=Math.max(0,bp.manifest().forms().size()-1);
+        }
+        return Complexity.info(list,extraForms,R.baseHits,R.complexityPerHit,R.partsPerHit,R.maxBaseHits);
     }
     private static String fmtComplexity(double c){return String.format(Locale.ROOT,"%.1f",c);}
     public static void open(ServerPlayer p,WeaponWorkbenchBlockEntity be,String kind,String part,String item){new CraftServer(p,be).show(kind,part,item);}
@@ -137,7 +143,16 @@ public final class CraftServer {
         List<String> info=new ArrayList<>();
         if(forge){
             var ci=weaponComplexity(bench.session().parts(),true);
-            info.add("部件 "+ci.parts()+"  ·  复杂度 "+fmtComplexity(ci.complexity())+"  ·  基础 "+ci.baseHits()+" 锤");
+            info.add("部件 "+ci.parts()+(ci.extraForms()>0?"  ·  形态 +"+ci.extraForms():"")
+                    +"  ·  复杂度 "+fmtComplexity(ci.complexity())+"  ·  基础 "+ci.baseHits()+" 锤");
+            for (var gc : com.morrow.glorymod.material.MaterialGradeRules.evaluateAll(
+                    bench.session().blueprint().orElse(null), bench.session().parts())) {
+                if (gc.penalized()) {
+                    info.add("品级不足 · " + gc.partId() + " 需 " + gc.requiredGrade() + " 品材料（当前 "
+                            + gc.actualGrade() + " 品）：品质与完整度上限 −"
+                            + Math.round((1f - gc.factor()) * 100f) + "%");
+                }
+            }
         }else{
             for(var f:part.fills()){var def=GloryData.material(f.materialId());if(def!=null)info.addAll(Care.details(def));}
             if(kind.equals("repair")){var quote=Care.repair(stack,progress.parts());if(quote.isEmpty()){result("耐久已满或材料数据不完整");return;}
@@ -294,7 +309,7 @@ public final class CraftServer {
         int faces=parts.stream().mapToInt(p->faces(p,forge)).sum();
         int level=parts.stream().mapToInt(p->R.slotLevels.getOrDefault(p.slot(),1)+p.fills().stream().map(f->GloryData.material(f.materialId())).filter(Objects::nonNull).mapToInt(MaterialDef::hardness).max().orElse(0)).max().orElse(1);
         if(kind.equals("rune") && q.slot()>=0 && q.slot()<R.runes.length)level+=R.runes[q.slot()].level()+faces/R.facesPerLevel;
-        Complexity.Info ci=forge?weaponComplexity(parts,true):new Complexity.Info(0.0,parts.size(),0,R.baseHits);
+        Complexity.Info ci=forge?weaponComplexity(parts,true):new Complexity.Info(0.0,parts.size(),0,R.baseHits,0);
         int extraGroups=0;
         if(q.mode()==4){
             if(!forge){result("只有锻造可以追加锤");return;}

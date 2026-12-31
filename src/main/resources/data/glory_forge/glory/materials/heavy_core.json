@@ -39,5 +39,6 @@
   "integrityLoss": 0.03,
   "hardness": 5,
   "gemSlots": 1,
-  "density": 12.0
+  "density": 12.0,
+  "grade": 4
 }

@@ -56,4 +56,22 @@ class FormDurabilityCarryTest {
         int nearBroken = Care.switchDamage(297, 300, 500, 5, 1);
         assertTrue(nearBroken < 500 && !broken(nearBroken, 500, 1));
     }
+
+    @Test
+    void resizingDurabilityKeepsProportionAndBrokenState() {
+        // 500 上限损伤 100 → 80 上限：按比例折算为 16，仍可正常使用
+        assertEquals(16, Care.resizeDamage(100, 500, 80, 1));
+        assertFalse(broken(16, 80, 1));
+        // 换低耐久上限不会把原本未损坏的武器直接判损坏
+        int near = Care.resizeDamage(498, 500, 300, 1);
+        assertEquals(298, near);
+        assertFalse(broken(near, 300, 1));
+        // 原本已损坏的武器换材后仍损坏（不能被顺带修好）
+        int stillBroken = Care.resizeDamage(499, 500, 80, 1);
+        assertTrue(broken(stillBroken, 80, 1), "broken weapon must stay broken after material swap");
+        int stillBrokenLock2 = Care.resizeDamage(499, 500, 80, 2);
+        assertTrue(broken(stillBrokenLock2, 80, 2));
+        // 满耐久换材仍满耐久
+        assertEquals(0, Care.resizeDamage(0, 500, 80, 1));
+    }
 }

@@ -60,6 +60,12 @@ public final class ModDataComponents {
                     .persistent(com.mojang.serialization.Codec.STRING)
                     .networkSynchronized(ByteBufCodecs.stringUtf8(48_000)));
 
+    /** 成品来源蓝图名称（docs/54-F：银武自动名与蓝图名并存；空则 tooltip 回退显示蓝图 id）。 */
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<String>> WEAPON_BLUEPRINT_NAME =
+            COMPONENTS.registerComponentType("weapon_blueprint_name", builder -> builder
+                    .persistent(com.mojang.serialization.Codec.STRING)
+                    .networkSynchronized(net.minecraft.network.codec.ByteBufCodecs.STRING_UTF8));
+
     /** 打磨度（0..1）：用武器造成伤害或消耗耐久积累，满 100% 可对已抛光部件进行一次「打磨提升」（docs/54-A2-v3）。 */
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<Float>> POLISH_CHARGE =
             COMPONENTS.registerComponentType("polish_charge", builder -> builder

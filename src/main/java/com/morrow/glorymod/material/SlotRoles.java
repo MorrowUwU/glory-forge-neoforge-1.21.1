@@ -225,4 +225,84 @@ public final class SlotRoles {
         return roles;
     }
 
+
+    /**
+     * 装配顺序（docs/54-G，纯显示用，不改变数值）：主核心槽部件 → 握柄 grip → 其余按连接图（links 无向）BFS
+     * 逐件展开；孤立部件按原顺序追加。顺序与 {@link #resolve} 使用同一套核心槽概念。
+     */
+    public static java.util.List<String> assemblyOrder(java.util.List<PartState> parts, java.util.Set<String> coreSlots) {
+        java.util.List<String> order = new java.util.ArrayList<>();
+        if (parts == null || parts.isEmpty()) {
+            return order;
+        }
+        java.util.Set<String> cores = coreSlots == null ? java.util.Set.of() : coreSlots;
+        java.util.Map<String, PartState> byId = new java.util.LinkedHashMap<>();
+        for (PartState p : parts) {
+            if (p != null && p.partId() != null) {
+                byId.putIfAbsent(p.partId(), p);
+            }
+        }
+        java.util.Map<String, java.util.List<String>> adj = new java.util.LinkedHashMap<>();
+        for (String id : byId.keySet()) {
+            adj.put(id, new java.util.ArrayList<>());
+        }
+        for (PartState p : byId.values()) {
+            if (p.links() == null) {
+                continue;
+            }
+            for (PartLink l : p.links()) {
+                if (l == null || l.toPart() == null || l.toPart().equals(p.partId())) {
+                    continue;
+                }
+                if (!byId.containsKey(l.toPart())) {
+                    continue;
+                }
+                if (!adj.get(p.partId()).contains(l.toPart())) {
+                    adj.get(p.partId()).add(l.toPart());
+                }
+                if (!adj.get(l.toPart()).contains(p.partId())) {
+                    adj.get(l.toPart()).add(p.partId());
+                }
+            }
+        }
+        java.util.List<String> roots = new java.util.ArrayList<>();
+        for (PartState p : byId.values()) {
+            String slot = p.slot();
+            if (slot == null || "grip".equals(slot)) {
+                continue;
+            }
+            Role r = roleFor(slot, true);
+            if (r == MAIN_CORE || r == MACE_CORE) {
+                roots.add(p.partId());
+            }
+        }
+        // 固定根顺序：主核心 → 握柄
+        for (String r : roots) {
+            if (!order.contains(r)) {
+                order.add(r);
+            }
+        }
+        for (PartState p : byId.values()) {
+            if ("grip".equals(p.slot()) && !order.contains(p.partId())) {
+                order.add(p.partId());
+            }
+        }
+        java.util.ArrayDeque<String> q = new java.util.ArrayDeque<>(order);
+        while (!q.isEmpty()) {
+            String cur = q.poll();
+            for (String nb : adj.getOrDefault(cur, java.util.List.of())) {
+                if (!order.contains(nb)) {
+                    order.add(nb);
+                    q.add(nb);
+                }
+            }
+        }
+        // 未连入的孤立部件按原顺序追加
+        for (String id : byId.keySet()) {
+            if (!order.contains(id)) {
+                order.add(id);
+            }
+        }
+        return java.util.List.copyOf(order);
+    }
 }

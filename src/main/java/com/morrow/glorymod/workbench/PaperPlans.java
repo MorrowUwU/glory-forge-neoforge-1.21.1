@@ -29,6 +29,7 @@ final class PaperPlans {
             if (GloryData.weaponType(sword) == null) { fail(player, be, "invalid"); return; }
             draft = BlueprintEdits.createStarter(ResourceLocation.fromNamespaceAndPath(GloryForge.MODID, "starter_sword"),
                     Component.translatable("bench.glory_forge.starter").getString(), sword);
+            draft = BlueprintEdits.withAuthor(draft, player.getGameProfile().getName()).orElse(draft);
         }
         if (draft == null || draft.parts().isEmpty()) { fail(player, be, "empty"); return; }
         try {

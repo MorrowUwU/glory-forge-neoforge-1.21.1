@@ -33,6 +33,7 @@ import com.morrow.glorymod.assembly.MazeGenerator;
 import com.morrow.glorymod.config.GloryConfig;
 import com.morrow.glorymod.assembly.QualityMath;
 import com.morrow.glorymod.blueprint.Blueprint;
+import com.morrow.glorymod.blueprint.PartTemplateRef;
 import com.morrow.glorymod.blueprint.BlueprintEdits;
 import com.morrow.glorymod.blueprint.BlueprintException;
 import com.morrow.glorymod.blueprint.BlueprintFormRef;
@@ -737,6 +738,7 @@ public final class ClientWorkbenchUI {
         private Map<String, List<String>> lastProblems = Map.of();
         private Label costPreviewLabel;
         private Label stageSummaryLabel, assemblyRangeLabel;
+        private Label assemblyFlowLabel;
         private UIElement stageSlotBar;
         private String stageSlotBarKey = "";
         private com.morrow.glorymod.weapon.WeaponStats previewWorstStats, previewBestStats;
@@ -932,9 +934,18 @@ public final class ClientWorkbenchUI {
                     }));
             treeBtnsRow2 = treeBtns2;
             left.addChild(treeBtns2);
+            UIElement treeBtns3 = row(22f, 4f);
+            treeBtns3.layout(l -> l.minWidth(0f));
+            treeBtns3.addChildren(
+                    flexButton("存为模板", 46f, this::saveSelectedTemplate),
+                    flexButton("模板复制", 46f, this::openTemplateCopyDialog));
+            left.addChild(treeBtns3);
             if (stationMode == 1) {
                 treeBtns.setDisplay(false);
                 treeBtns2.setDisplay(false);
+            }
+            if (stationMode == 2) {
+                treeBtns3.setDisplay(false);
             }
 
             treeScroller = new ScrollerView();
@@ -953,6 +964,11 @@ public final class ClientWorkbenchUI {
             treeScroller.viewPort.layout(l -> l.paddingAll(1f));
             themeScroller(treeScroller);
             left.addChild(treeScroller);
+            if (stationMode == 1) {
+                // docs/54-G：组装页装配流程（纯展示，按 SlotRoles 连接顺序）
+                assemblyFlowLabel = wrapLabel("装配顺序  -", COL_DIM);
+                left.addChild(assemblyFlowLabel);
+            }
 
             // ---- 中栏：SceneEditor
             UIElement center = new UIElement();
@@ -2474,10 +2490,44 @@ public final class ClientWorkbenchUI {
             syncingWeaponSelector = false;
 
             rebuildTree(ws);
+            refreshAssemblyFlow(ws);
             updateDiagnosticsSummary(ws);
 
             // 5. 右栏字段
             refreshInspector(ws, bp);
+        }
+
+        /** 刷新左栏底部「装配顺序」：按 SlotRoles.assemblyOrder 的连接 BFS 顺序展示步骤（只读展示）。 */
+        private void refreshAssemblyFlow(WorkbenchSession ws) {
+            if (assemblyFlowLabel == null) {
+                return;
+            }
+            List<PartState> parts = ws == null ? null : ws.parts();
+            if (parts == null || parts.isEmpty()) {
+                assemblyFlowLabel.setText(Component.literal("装配顺序  -"));
+                return;
+            }
+            java.util.Set<String> coreSlots = new java.util.LinkedHashSet<>(coreSlotListForCurrent());
+            List<String> order = com.morrow.glorymod.material.SlotRoles.assemblyOrder(parts, coreSlots);
+            StringBuilder sb = new StringBuilder("装配顺序  ");
+            int step = 1;
+            for (String pid : order) {
+                PartState pp = null;
+                for (PartState x : parts) {
+                    if (x.partId().equals(pid)) {
+                        pp = x;
+                        break;
+                    }
+                }
+                if (pp == null) {
+                    continue;
+                }
+                if (step > 1) {
+                    sb.append(" → ");
+                }
+                sb.append(step++).append(' ').append(slotLabel(pp.slot()));
+            }
+            assemblyFlowLabel.setText(Component.literal(sb.toString()));
         }
 
         private void rebuildTree(WorkbenchSession ws) {
@@ -2623,7 +2673,7 @@ public final class ClientWorkbenchUI {
 
         /** 武器锻造台：打开本地蓝图库选择窗口（列出 blueprints/*.json），点选加载预览，或逐个删除蓝图文件。 */
         private void openBlueprintLibraryDialog() {
-            FittedDialog d = baseDialog("选择蓝图", 340f);
+            FittedDialog d = baseDialog("选择蓝图", 420f);
             File dir = new File(Minecraft.getInstance().gameDirectory, "blueprints");
             File[] files = dir.isDirectory() ? dir.listFiles((dir1, name) -> name.endsWith(".json")) : null;
             UIElement box = column(3f);
@@ -2636,16 +2686,40 @@ public final class ClientWorkbenchUI {
                         String json = java.nio.file.Files.readString(f.toPath(), java.nio.charset.StandardCharsets.UTF_8);
                         String label = f.getName().replace(".json", "");
                         String wtLabel = "";
+                        String summary = "";
                         try {
                             com.google.gson.JsonObject jo = JsonParser.parseString(json).getAsJsonObject();
                             com.google.gson.JsonObject man = jo.getAsJsonObject("manifest");
+                            String author = "";
+                            int formsN = 0, partsN = 0;
                             if (man != null) {
                                 if (man.get("name") != null) label = man.get("name").getAsString();
                                 if (man.get("primaryWeaponType") != null) {
                                     ResourceLocation r = ResourceLocation.tryParse(man.get("primaryWeaponType").getAsString());
                                     if (r != null) wtLabel = weaponTypeLabel(r);
                                 }
+                                if (man.get("author") != null && man.get("author").isJsonPrimitive()) {
+                                    author = man.get("author").getAsString().trim();
+                                }
+                                if (man.get("forms") != null && man.get("forms").isJsonArray()) {
+                                    formsN = man.get("forms").getAsJsonArray().size();
+                                }
                             }
+                            if (jo.get("parts") != null && jo.get("parts").isJsonArray()) {
+                                partsN = jo.get("parts").getAsJsonArray().size();
+                            }
+                            // 摘要：作者 · 形态数/部件数 · 校验结果（错误数 > 0 拒绝导出/组装，旧蓝图仅提示）
+                            String check = "无法读取";
+                            Blueprint pb = BlueprintIO.fromJsonString(json).orElse(null);
+                            if (pb != null) {
+                                BlueprintValidator.Result vr = BlueprintValidator.validate(pb);
+                                long errs = vr.issues().stream().filter(i -> i.severity() == BlueprintValidator.Severity.ERROR).count();
+                                long warns = vr.issues().size() - errs;
+                                check = errs > 0 ? ("错" + errs + (warns > 0 ? "/警" + warns : ""))
+                                        : (warns > 0 ? ("警" + warns) : "通过");
+                            }
+                            summary = "  ·  " + (author.isEmpty() || "player".equalsIgnoreCase(author) ? "佚名" : author)
+                                    + "  ·  " + Math.max(1, formsN) + "形/" + partsN + "件  ·  " + check;
                         } catch (Throwable ignored) { }
                         final String jsonCopy = json;
                         final String displayLabel = label;
@@ -2658,7 +2732,7 @@ public final class ClientWorkbenchUI {
                         });
                         Button fb = new Button();
                         styleContainedButton(fb, 8.5f);
-                        fb.setText(Component.literal(label + (wtLabel.isEmpty() ? "" : "  ·  " + wtLabel)));
+                        fb.setText(Component.literal(label + (wtLabel.isEmpty() ? "" : "  ·  " + wtLabel) + summary));
                         fb.layout(l -> {
                             l.flexGrow(1f);
                             l.flexShrink(1f);
@@ -5228,6 +5302,72 @@ public final class ClientWorkbenchUI {
         }
 
         private String selectPartAfterServer;
+
+        /** 把当前选中部件存为蓝图内自定义模板（docs/54-C），可随后用「模板复制」批量生成实例。 */
+        private void saveSelectedTemplate() {
+            if (selectedId == null) {
+                setStatus("请先选中要存为模板的部件", true);
+                return;
+            }
+            sendOp("save_part_template", obj("partId", selectedId), true);
+            setStatus("已存为模板：" + selectedId, false);
+        }
+
+        /** 模板复制弹窗：列出当前蓝图的部件模板，支持按 ×1 / ×2 / ×3 / ×5 批量复制或删除模板。 */
+        private void openTemplateCopyDialog() {
+            Blueprint bp = currentBlueprint();
+            List<PartTemplateRef> templates = bp == null ? List.of() : bp.manifest().partTemplates();
+            if (templates.isEmpty()) {
+                setStatus("还没有模板：先在部件树选中部件并点击「存为模板」", true);
+                return;
+            }
+            FittedDialog d = baseDialog("模板复制", 300f);
+            UIElement box = column(4f);
+            box.layout(l -> l.flexShrink(0f));
+            box.addChild(wrapLabel("复制品沿用模板的几何与材料，打磨 / 铭文 / 宝石为空；锻造时统一结算材料", COL_DIM));
+            for (PartTemplateRef tpl : templates) {
+                String disp = tpl.name() == null || tpl.name().isBlank() ? tpl.templateId() : tpl.name();
+                if (disp.length() > 8) {
+                    disp = disp.substring(0, 8) + "…";
+                }
+                UIElement line = row(22f, 3f);
+                line.layout(l -> l.widthPercent(100f).height(22f).minWidth(0f).flexShrink(0f));
+                Label nm = fixedLabel(disp, 12f, COL_TEXT);
+                nm.layout(l -> l.flex(1f).minWidth(0f));
+                line.addChild(nm);
+                List<String> coreSlots = coreSlotListForCurrent();
+                for (int n : new int[]{1, 2, 3, 5}) {
+                    line.addChild(compactButton("×" + n, 24f, () -> {
+                        if (coreSlots.contains(tpl.slot())) {
+                            setStatus("核心槽位只允许一个部件，不能复制该模板", true);
+                            return;
+                        }
+                        Blueprint cur = currentBlueprint();
+                        int room = BlueprintEdits.MAX_PARTS - (cur == null ? 0 : cur.parts().size());
+                        if (room < 1) {
+                            setStatus("部件数量已达上限", true);
+                            return;
+                        }
+                        int cnt = Math.min(n, room);
+                        sendOp("copy_part_template", obj("templateId", tpl.templateId(), "count", cnt), true);
+                        d.close();
+                        setStatus("已按模板复制 " + cnt + " 个部件：" + (tpl.name().isBlank() ? tpl.templateId() : tpl.name()), false);
+                    }));
+                }
+                Button del = compactButton("删", 22f, () -> {
+                    sendOp("remove_part_template", obj("templateId", tpl.templateId()), true);
+                    d.close();
+                    setStatus("已删除模板：" + (tpl.name().isBlank() ? tpl.templateId() : tpl.name()), false);
+                });
+                styleDangerButton(del, 8f);
+                line.addChild(del);
+                box.addChild(line);
+            }
+            d.addContent(box);
+            d.setBodyHeight(Math.min(280f, 30f + templates.size() * 24f));
+            addSingleCloseButton(d, "关闭");
+            d.show(root);
+        }
 
         private void openRenamePartDialog() {
             if (selectedId == null) {

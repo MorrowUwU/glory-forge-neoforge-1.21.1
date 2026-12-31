@@ -133,4 +133,17 @@ class WorkbenchBlueprintTest {
         // 非轨道部件使用演示旋转兜底（非 identity）
         assertTrue(forms.forms().get(1).partTransforms().size() == 2);
     }
+
+    @Test
+    void emptyBlueprintFormsOnlyYieldsPrimaryForm() {
+        com.morrow.glorymod.blueprint.BlueprintManifest m =
+                new com.morrow.glorymod.blueprint.BlueprintManifest(1, id("glory_forge:bp_no_forms"),
+                        "No Forms", "player", id("glory_forge:sword"), List.of(), Map.of(), List.of(), List.of(), "");
+        Blueprint bp = new Blueprint(m, List.of(), Map.of(), Map.of());
+        com.morrow.glorymod.weapon.WeaponStats stats = new com.morrow.glorymod.weapon.WeaponStats(
+                Map.of(), List.of(), id("glory_forge:sword"), 1f);
+        var forms = WeaponFactory.buildForms(stats, List.of(), Optional.of(bp));
+        assertEquals(1, forms.forms().size(), "蓝图未声明形态时不得免费获得其他武器形态");
+        assertEquals(id("glory_forge:sword"), forms.forms().get(0).weaponType());
+    }
 }

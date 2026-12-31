@@ -169,5 +169,15 @@
   "item.glory_forge.planishing_hammer": "Planishing Hammer",
   "item.glory_forge.fine_whetstone": "Fine Whetstone",
   "item.glory_forge.polishing_oil": "Polishing Oil",
-  "item.glory_forge.cloth": "Rubbing Cloth"
+  "item.glory_forge.cloth": "Rubbing Cloth",
+  "tooltip.glory_forge.plan_author": "Author: %s",
+  "tooltip.glory_forge.plan_author_unknown": "Anonymous",
+  "tooltip.glory_forge.plan_stats": "Forms %s · Parts %s · %s",
+  "tooltip.glory_forge.plan_ok": "Validation passed",
+  "tooltip.glory_forge.plan_issues": "Validation: %s errors / %s warnings",
+  "weapon_name.grade.perfect": "Masterwork",
+  "weapon_name.grade.fine": "Fine",
+  "weapon_name.grade.good": "Refined",
+  "weapon_name.grade.normal": "Crude",
+  "weapon_name.form_suffix": " · %s-Form"
 }

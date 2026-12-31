@@ -33,6 +33,7 @@ public final class BlueprintIssueText {
             case REQUIRED_SLOT_MISSING -> "必需槽位缺失";
             case INVALID_FILL -> "填充数据无效";
             case BUDGET_EXCEEDED -> "体积超出预算";
+            case INVALID_BUDGET -> "体积预算与几何不符";
             case INVALID_TRANSFORM -> "变换数据无效";
             case INVALID_LINK -> "端口连接无效";
             case INVALID_FORM -> "形态数据无效";
@@ -84,6 +85,11 @@ public final class BlueprintIssueText {
         t = match(msg, "slot '(.+)' is not declared in manifest\\.slotTemplates", "槽位「$1」未在清单 slotTemplates 中声明");
         if (t != null) return t;
         t = match(msg, "filled (\\d+)mb exceeds budget (\\d+)mb", "已填体积 $1mb 超过体积预算 $2mb");
+        if (t != null) return t;
+        t = match(msg, "budgetMb (\\d+) is below geometric volume (\\d+)mb", "体积预算 $1mb 低于几何体积 $2mb");
+        if (t != null) return t;
+        t = match(msg, "first form weaponType '(.+)' must equal primaryWeaponType '(.+)'",
+                "第一个形态的武器类型「$1」必须与主武器类型「$2」一致");
         if (t != null) return t;
         t = match(msg, "duplicate port '(.+)'", "端口「$1」重复");
         if (t != null) return t;

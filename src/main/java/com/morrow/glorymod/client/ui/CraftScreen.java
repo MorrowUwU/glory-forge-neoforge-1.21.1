@@ -347,6 +347,13 @@ public final class CraftScreen extends Screen {
                     int bx=groupsShown==1?55:(gi==0?9:151), bw2=groupsShown==1?190:140;
                     button(g,bx,86,bw2,"追加"+grp+"组 · "+name(r.extra)+"×"+grp,()->{extraGroups=grp;begin(4);});
                 }
+                for(int i=1;i<v.details().size();i++){
+                    String line=v.details().get(i);
+                    if(line.startsWith("品级不足")){
+                        center(g,114,font.plainSubstrByWidth(line,bw-24),DANGER);
+                        break;
+                    }
+                }
             }
             case "polish" -> { /* 新版打磨编辑页见 polishEditor(g) */ }
         }
@@ -579,7 +586,7 @@ public final class CraftScreen extends Screen {
         var list=polishSessionSpots();
         if(!polishTrialMode())return list;
         List<Blemishes.Spot> out=new ArrayList<>();
-        for(int i=0;i<list.size();i++){int st=i<t.pStage.length?t.pStage[i]:0;if(st<2)out.add(list.get(i));}
+        for(int i=0;i<list.size();i++){if(t.polishSpotDone(i))continue;out.add(list.get(i));}
         return out;
     }
 
@@ -599,7 +606,7 @@ public final class CraftScreen extends Screen {
     private int polishSpotAt(double mxs,double mys){
         var list=polishSessionSpots();int best=-1;double bestD=14*14;
         for(int i=0;i<list.size();i++){
-            if(t!=null&&(i>=t.pStage.length||t.pStage[i]>=2))continue;
+            if(t!=null&&t.polishSpotDone(i))continue;
             float[] p=spotScreenPos(list.get(i));if(p==null)continue;
             double dx=mxs-p[0],dy=mys-p[1],d=dx*dx+dy*dy;
             if(d<bestD){bestD=d;best=i;}
@@ -611,7 +618,7 @@ public final class CraftScreen extends Screen {
         if(!polishTrialMode())return;
         var list=polishSessionSpots();
         for(int i=0;i<list.size();i++){
-            if(i>=t.pStage.length||t.pStage[i]>=2)continue;
+            if(t.polishSpotDone(i))continue;
             float[] p=spotScreenPos(list.get(i));if(p==null)continue;
             int sx=(int)p[0],sy=(int)p[1];
             // 缩放放大后落在 3D 预览窗口外的光点不渲染（docs/54 第三轮反馈）

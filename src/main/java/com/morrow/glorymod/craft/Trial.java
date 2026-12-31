@@ -51,8 +51,19 @@ public final class Trial {
         done=false;
     }
 
+    /** 第 i 个光点所需的工序总数；越界返回 0。 */
+    public int polishRequiredSteps(int i){
+        if(i<0||i>=pKind.length)return 0;
+        return com.morrow.glorymod.polish.PolishTools.requiredSteps(pKind[i]).length;
+    }
+
+    /** 第 i 个光点是否已完成全部所需工序（按瑕疵类型动态判断，单步划痕修完即完成）。 */
+    public boolean polishSpotDone(int i){
+        return i>=0&&i<pStage.length&&pStage[i]>=polishRequiredSteps(i);
+    }
+
     public int polishSpotsLeft(){
-        int left=0; for(int st:pStage) if(st<2) left++; return left;
+        int left=0; for(int i=0;i<pStage.length;i++) if(!polishSpotDone(i)) left++; return left;
     }
 
     /** 打磨交互一次操作：tool 为工具索引(0..4)，spot 为光点下标（-1=在空处/表面涂抹）。返回 false 仅表示非法请求（不改变状态）。 */
@@ -65,12 +76,12 @@ public final class Trial {
         if(polishPhase<=0){
             if(spot<0){ errors++; feedback="空处操作 · 失误"; }
             else if(spot>=pKind.length) return false;
-            else if(pStage[spot]>=2){ errors++; feedback="此处已修好 · 失误"; }
             else {
                 int kind=pKind[spot];
                 int[] req=com.morrow.glorymod.polish.PolishTools.requiredSteps(kind);
                 int st=pStage[spot];
-                if(st<req.length && req[st]==tool){
+                if(st>=req.length){ errors++; feedback="此处已修好 · 失误"; }
+                else if(req[st]==tool){
                     lastStepValid=true;
                     pStage[spot]++;
                     if(pStage[spot]>=req.length){ next++; feedback=com.morrow.glorymod.polish.PolishTools.toolName(tool)+" · "+com.morrow.glorymod.polish.Blemishes.KIND_NAMES[kind]+" 已修复"; }

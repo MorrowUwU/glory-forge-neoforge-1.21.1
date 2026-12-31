@@ -46,7 +46,27 @@ public final class GloryDataReloadListener {
 
         @Override
         protected void apply(Map<ResourceLocation, JsonElement> object, ResourceManager resourceManager, ProfilerFiller profiler) {
-            parseAll(object, MaterialDef.CODEC, "material", GloryData::setMaterials);
+            // grade（材料品级 0..5）单独读取：MaterialDef.CODEC 已有 16 个字段，保持其结构不变以兼容旧数据包与测试
+            Map<ResourceLocation, MaterialDef> out = new HashMap<>();
+            object.forEach((id, json) -> {
+                int grade = 0;
+                try {
+                    if (json != null && json.isJsonObject()) {
+                        JsonElement g = json.getAsJsonObject().get("grade");
+                        if (g != null && g.isJsonPrimitive() && g.getAsJsonPrimitive().isNumber()) {
+                            grade = g.getAsInt();
+                        }
+                    }
+                } catch (RuntimeException ignored) {
+                }
+                final int parsedGrade = grade;
+                MaterialDef.CODEC.parse(JsonOps.INSTANCE, json)
+                        .resultOrPartial(msg -> GloryForge.LOGGER.warn("Invalid material {}: {}", id, msg))
+                        .ifPresent(value -> out.put(id, value.withGrade(parsedGrade)));
+            });
+            Map<ResourceLocation, MaterialDef> immutable = Map.copyOf(out);
+            GloryData.setMaterials(immutable);
+            GloryForge.LOGGER.info("Loaded {} material definition(s)", immutable.size());
         }
     }
 

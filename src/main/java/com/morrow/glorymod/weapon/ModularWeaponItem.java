@@ -48,7 +48,10 @@ public class ModularWeaponItem extends Item implements GeoItem {
     @Override public boolean isBookEnchantable(ItemStack stack,ItemStack book){return false;}
     @Override public boolean isRepairable(ItemStack stack){return false;}
     @Override public <T extends LivingEntity> int damageItem(ItemStack s,int n,T user,java.util.function.Consumer<Item> broken){
-        return Math.min(n,Math.max(0,s.getMaxDamage()-s.getDamageValue()-com.morrow.glorymod.craft.Rules.get().durabilityLock));
+        int applied=Math.min(Math.max(0,n),Math.max(0,s.getMaxDamage()-s.getDamageValue()-com.morrow.glorymod.craft.Rules.get().durabilityLock));
+        // 打磨度统一在真实耐久损失入口累计：近战/重锤/弓弩三叉戟/挖掘/连锁/砍树等所有 hurtAndBreak 都会经过这里
+        if(applied>0&&!(user instanceof Player p&&p.isCreative()))com.morrow.glorymod.polish.PolishCharge.onDurabilityLost(s,applied,user);
+        return applied;
     }
     @Override public void setDamage(ItemStack stack,int damage){
         int limit=Math.max(0,stack.getMaxDamage()-com.morrow.glorymod.craft.Rules.get().durabilityLock);
@@ -266,8 +269,10 @@ public class ModularWeaponItem extends Item implements GeoItem {
         }
         AssemblyProgress progress = stack.get(ModDataComponents.ASSEMBLY_PROGRESS.get());
         if (progress != null && progress.blueprintId().isPresent()) {
-            tooltipComponents.add(Component.translatable("tooltip.glory_forge.blueprint_origin",
-                            progress.blueprintId().get().toString())
+            String originName = stack.get(ModDataComponents.WEAPON_BLUEPRINT_NAME.get());
+            String origin = originName == null || originName.isBlank()
+                    ? progress.blueprintId().get().toString() : originName;
+            tooltipComponents.add(Component.translatable("tooltip.glory_forge.blueprint_origin", origin)
                     .withStyle(ChatFormatting.DARK_GRAY));
         }
         // 仅按已有数值显示档位，不写回属性，不引入额外随机判定。

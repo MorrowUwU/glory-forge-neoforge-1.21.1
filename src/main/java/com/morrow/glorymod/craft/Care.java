@@ -38,6 +38,25 @@ public final class Care {
         int safeCeiling=Math.max(0,newCap-safeLock-1);
         return Math.min(kept,safeCeiling);
     }
+    /**
+     * 换材/改动最大耐久时的损伤折算：按比例继承，并保持原本是否损坏的状态。
+     * 原本未损坏的武器不会被新上限直接判成损坏；已损坏的武器也不会因换材被顺带修好。
+     */
+    public static int resizeDamage(int priorDamage,int oldMax,int newMax){
+        return resizeDamage(priorDamage,oldMax,newMax,Rules.get().durabilityLock);
+    }
+    /** 纯函数版本（供单测使用）：lock 为损坏锁定值。 */
+    public static int resizeDamage(int priorDamage,int oldMax,int newMax,int lock){
+        int oldCap=Math.max(1,oldMax),newCap=Math.max(1,newMax),safeLock=Math.max(0,lock);
+        int damage=Math.max(0,priorDamage);
+        boolean wasBroken=oldCap-damage<=safeLock;
+        int carried=(int)Math.round(damage*(double)newCap/oldCap);
+        if(wasBroken){
+            return Math.max(0,newCap-safeLock);
+        }
+        int safeCeiling=Math.max(0,newCap-safeLock-1);
+        return Math.min(Math.max(0,carried),safeCeiling);
+    }
     public static WeaponStats scaled(ItemStack s,WeaponStats stats){
         double k=factor(s);if(k>=1)return stats;
         Map<String,Double> attrs=new LinkedHashMap<>(stats.attributes());

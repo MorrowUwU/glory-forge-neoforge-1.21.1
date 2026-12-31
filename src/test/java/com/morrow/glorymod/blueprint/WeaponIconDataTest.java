@@ -81,7 +81,9 @@ class WeaponIconDataTest {
         assertNotNull(decoded.manifest().iconPng());
         assertEquals(b64, decoded.manifest().iconPng());
         // 旧 JSON（无 iconPng 字段）兼容为空串
-        String legacy = json.replaceAll(",\"iconPng\":\"[^\"]*\"", "");
+        String legacy = json.contains(",\"iconPng\":\"")
+                ? json.replaceFirst(",\"iconPng\":\"[^\"]*\"", "")
+                : json.replaceFirst("\"iconPng\":\"[^\"]*\",?", "");
         Blueprint legacyDecoded = BlueprintIO.fromJsonString(legacy).orElseThrow();
         assertEquals("", legacyDecoded.manifest().iconPng());
     }

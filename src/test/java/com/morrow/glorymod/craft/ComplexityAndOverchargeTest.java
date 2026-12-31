@@ -156,4 +156,27 @@ class ComplexityAndOverchargeTest {
         Trial shut = new Trial("rune", "blade", "", 2, 0, 0, 7L, 2, 1, false, r);
         assertTrue(shut.quality(r) <= 1.0f);
     }
+
+    @Test
+    void extraFormsCostVirtualFormMechanisms() {
+        Rules r = new Rules();
+        var cubes = List.of(new Complexity.Part(8, 6, 1), new Complexity.Part(8, 6, 1));
+        var b0 = Complexity.info(cubes, 0, r.baseHits, r.complexityPerHit, r.partsPerHit, r.maxBaseHits);
+        var b1 = Complexity.info(cubes, 1, r.baseHits, r.complexityPerHit, r.partsPerHit, r.maxBaseHits);
+        var b2 = Complexity.info(cubes, 2, r.baseHits, r.complexityPerHit, r.partsPerHit, r.maxBaseHits);
+        // 两件方块：C_eff = 2 + 0.5 = 2.5；每个额外形态折算 +2.0 复杂度与 +0.5 虚拟部件相邻项
+        assertEquals(2.5, b0.complexity(), 1e-9);
+        assertEquals(5.0, b1.complexity(), 1e-9);
+        assertEquals(7.5, b2.complexity(), 1e-9);
+        assertEquals(0, b0.extraForms());
+        assertEquals(1, b1.extraForms());
+        assertEquals(2, b2.extraForms());
+        assertEquals(2, b1.parts(), "parts 仍记录真实部件数，额外形态只作为虚拟机构计入复杂度与锤数");
+        assertEquals(b0.baseHits() + 1, b1.baseHits(), "多一个形态至少多一锤");
+        assertEquals(b0.baseHits() + 2, b2.baseHits());
+        // 旧无形态签名等价于 extraForms=0
+        var legacy = Complexity.info(cubes, r.baseHits, r.complexityPerHit, r.partsPerHit, r.maxBaseHits);
+        assertEquals(b0.baseHits(), legacy.baseHits());
+        assertEquals(b0.complexity(), legacy.complexity(), 1e-9);
+    }
 }

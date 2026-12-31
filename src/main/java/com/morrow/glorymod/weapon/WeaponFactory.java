@@ -64,7 +64,13 @@ public final class WeaponFactory {
             if (icon != null && !icon.isEmpty()) {
                 stack.set(ModDataComponents.WEAPON_ICON.get(), icon);
             }
+            String originName = blueprint.get().manifest().name();
+            if (originName != null && !originName.isBlank()) {
+                stack.set(ModDataComponents.WEAPON_BLUEPRINT_NAME.get(), originName);
+            }
         }
+        // docs/54-F：成品银武自动名（品质·主材类型·形态数），与蓝图名并存（来源行显示蓝图名）
+        stack.set(DataComponents.CUSTOM_NAME, WeaponNaming.autoName(finalStats, parts, blueprint));
         applyDurability(stack, finalStats);
         WeaponToolComponents.applyAll(stack, finalStats, parts);
         return stack;
@@ -72,7 +78,8 @@ public final class WeaponFactory {
 
     public static WeaponForms buildForms(WeaponStats stats, List<PartState> parts,
                                          Optional<com.morrow.glorymod.blueprint.Blueprint> blueprint) {
-        if (blueprint.isPresent() && !blueprint.get().manifest().forms().isEmpty()) {
+        // docs/54-D：有蓝图时只按蓝图声明的形态生成（forms 为空 = 仅主形态），不再回退到「数据包全部武器类型」的演示多形态
+        if (blueprint.isPresent()) {
             return buildBlueprintForms(stats, parts, blueprint.get());
         }
         return buildForms(stats, parts);
@@ -88,6 +95,13 @@ public final class WeaponFactory {
         }
         List<com.morrow.glorymod.blueprint.BlueprintFormRef> refs = bp.manifest().forms();
         int primaryIdx = 0;
+        // 旧蓝图/草稿 forms 为空时只保留主形态（不允许零成本获得全部武器形态）
+        if (refs.isEmpty()) {
+            Map<String, Map<String, Double>> partBase =
+                    AttributeResolver.resolvePartBase(parts, stats.weaponType(), stats.quality());
+            return new WeaponForms(List.of(new WeaponForm(stats.weaponType(), SWITCH_ANIMATION_ID, Map.copyOf(current))),
+                    0, Map.copyOf(partBase));
+        }
         for (int i = 0; i < refs.size(); i++) {
             com.morrow.glorymod.blueprint.BlueprintFormRef ref = refs.get(i);
             Map<String, TransformData> partTransforms = new LinkedHashMap<>();

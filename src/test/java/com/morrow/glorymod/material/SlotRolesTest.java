@@ -113,4 +113,28 @@ class SlotRolesTest {
         assertEquals(SlotRoles.AUX, roles.get("loner"));
     }
 
+
+    @Test
+    void assemblyOrderStartsFromCoreThenGripAndFollowsLinks() {
+        ResourceLocation tpl = ResourceLocation.parse("glory_forge:standard_blade");
+        // 故意打乱顺序：guard 在最前，blade 在最后
+        PartState guard = new PartState("guard", "guard", tpl, "m", 144, List.of(), List.of(), TransformData.IDENTITY, false);
+        PartState loner = new PartState("loner", "mystery", tpl, "m", 144, List.of(), List.of(), TransformData.IDENTITY, false);
+        PartState pommel = new PartState("pommel", "pommel", tpl, "m", 144, List.of(),
+                List.of(new PartLink("base", "grip", "bottom")), TransformData.IDENTITY, false);
+        PartState grip = new PartState("grip", "grip", tpl, "m", 288, List.of(),
+                List.of(new PartLink("top", "blade", "base")), TransformData.IDENTITY, false);
+        PartState blade = new PartState("blade", "blade", tpl, "m", 288, List.of(),
+                List.of(new PartLink("tip", "guard", "base")), TransformData.IDENTITY, false);
+        List<String> order = SlotRoles.assemblyOrder(List.of(guard, loner, pommel, grip, blade), Set.of("blade", "grip"));
+        assertEquals(5, order.size());
+        assertEquals("blade", order.get(0), "主核心槽部件先装");
+        assertEquals("grip", order.get(1), "握柄紧随主核心");
+        assertEquals("pommel", order.get(3), "沿握柄连接展开");
+        assertEquals("loner", order.get(4), "孤立部件最后按原顺序追加");
+        // 核心槽在列表中位于 grip 之前时，主核心仍优先于 grip
+        List<String> order2 = SlotRoles.assemblyOrder(List.of(grip, blade), Set.of("blade", "grip"));
+        assertEquals("blade", order2.get(0));
+        assertEquals("grip", order2.get(1));
+    }
 }

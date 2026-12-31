@@ -54,6 +54,9 @@ public final class FormService {
 
     private static final class PendingSwitch {
         final UUID playerId;
+        final int slot;
+        final ItemStack stack;
+        final int revision;
         final ResourceLocation targetType;
         final WeaponStats stats;
         final List<PartState> parts;
@@ -63,9 +66,13 @@ public final class FormService {
         final List<String> trace;
         boolean applied;
 
-        PendingSwitch(UUID playerId, ResourceLocation targetType, WeaponStats stats, List<PartState> parts,
-                      WeaponForms forms, long commitTick, long lockUntilTick, List<String> trace) {
+        PendingSwitch(UUID playerId, int slot, ItemStack stack, int revision, ResourceLocation targetType,
+                      WeaponStats stats, List<PartState> parts, WeaponForms forms, long commitTick,
+                      long lockUntilTick, List<String> trace) {
             this.playerId = playerId;
+            this.slot = slot;
+            this.stack = stack;
+            this.revision = revision;
             this.targetType = targetType;
             this.stats = stats;
             this.parts = parts;
@@ -176,7 +183,8 @@ public final class FormService {
         long lockUntil = now + durationTicks;
         WeaponForms newForms = forms.withPartBase(primaryBase).withIndex(targetIndex);
 
-        PENDING.put(player.getUUID(), new PendingSwitch(player.getUUID(), targetForm.weaponType(),
+        PENDING.put(player.getUUID(), new PendingSwitch(player.getUUID(),
+                player.getInventory().selected, stack, progress.revision(), targetForm.weaponType(),
                 nextStats, immutableTarget, newForms, commitTick, lockUntil, switched.trace()));
         GloryForge.LOGGER.info("Form switch scheduled player={} {} -> {} primary={} reach={} commitIn={}t lock={}t trace={}",
                 player.getGameProfile().getName(), stats.weaponType(), targetForm.weaponType(), targetIsPrimary,
@@ -226,19 +234,27 @@ public final class FormService {
     }
 
     private static void apply(ServerPlayer player, PendingSwitch pending) {
-        ItemStack stack = player.getMainHandItem();
-        if (!(stack.getItem() instanceof ModularWeaponItem)) {
+        // 形态切换结果只允许写回发起时手持的那一把武器：切槽位/换物品/部件被编辑过都作废此次提交，
+        // 避免把 A 的完整 build 复制或串写到 B 上。
+        if (player.getInventory().selected != pending.slot) {
+            actionBar(player, "glory_forge.msg.form_failed");
+            return;
+        }
+        ItemStack stack = player.getInventory().getItem(pending.slot);
+        if (stack != pending.stack || !(stack.getItem() instanceof ModularWeaponItem)) {
             actionBar(player, "glory_forge.msg.form_failed");
             return;
         }
         AssemblyProgress progress = stack.get(ModDataComponents.ASSEMBLY_PROGRESS.get());
-        if (progress == null) {
+        if (progress == null || progress.revision() != pending.revision) {
             actionBar(player, "glory_forge.msg.form_failed");
             return;
         }
-        if(com.morrow.glorymod.craft.Care.broken(stack))return;
-        int priorDamage=stack.getDamageValue();
-        int oldMax=Math.max(1,stack.getMaxDamage());
+        if (com.morrow.glorymod.craft.Care.broken(stack)) {
+            return;
+        }
+        int priorDamage = stack.getDamageValue();
+        int oldMax = Math.max(1, stack.getMaxDamage());
         stack.set(ModDataComponents.WEAPON_STATS.get(), pending.stats);
         stack.set(ModDataComponents.WEAPON_FORMS.get(), pending.forms);
         stack.set(ModDataComponents.ASSEMBLY_PROGRESS.get(),
@@ -247,8 +263,14 @@ public final class FormService {
         int maxDamage = (int) Math.max(1.0, Math.floor(pending.stats.attribute("durability", 1.0)));
         stack.set(DataComponents.MAX_DAMAGE, maxDamage);
         // 损伤按比例继承到新形态的耐久上限并叠加切换消耗；不会把未损坏的武器因上限变化直接判成损坏
-        stack.setDamageValue(com.morrow.glorymod.craft.Care.switchDamage(priorDamage, oldMax, maxDamage,
-                com.morrow.glorymod.craft.Rules.get().switchCost));
+        int carriedDamage = com.morrow.glorymod.craft.Care.switchDamage(priorDamage, oldMax, maxDamage, 0);
+        int switchCost = com.morrow.glorymod.craft.Rules.get().switchCost;
+        int nextDamage = com.morrow.glorymod.craft.Care.switchDamage(priorDamage, oldMax, maxDamage, switchCost);
+        stack.setDamageValue(nextDamage);
+        int switchLoss = Math.max(0, nextDamage - carriedDamage);
+        if (switchLoss > 0) {
+            com.morrow.glorymod.polish.PolishCharge.onDurabilityLost(stack, switchLoss, player);
+        }
         stack.remove(DataComponents.CHARGED_PROJECTILES);
         com.morrow.glorymod.weapon.WeaponToolComponents.applyAll(stack, pending.stats, pending.parts);
         player.getInventory().setChanged();
