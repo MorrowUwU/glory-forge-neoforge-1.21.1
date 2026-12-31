@@ -25,36 +25,46 @@ class CraftTrialTest {
         check(t.accept(dir, t.time + 150, r), "rune step should be accepted: " + t.feedback);
     }
 
-    /** 按最短主路走完迷宫（经由每段的宽绕行通道）。 */
-    private static void walk(Trial t, Rules r, boolean shortcut) {
-        for (int row = 0; row < t.rows; row++) {
-            int dir = row % 2 == 0 ? 1 : 3;
-            int sign = row % 2 == 0 ? 1 : -1;
-            for (int col = 0; col < 12; col++) {
-                if (!shortcut && t.grid[t.position + sign] == 2) {
-                    move(t, 2, r);
-                    move(t, 2, r);
-                    move(t, dir, r);
-                    move(t, dir, r);
-                    move(t, 0, r);
-                    move(t, 0, r);
-                    col++;
-                } else {
-                    move(t, dir, r);
-                }
-            }
-            check(t.next == row + 1, "node lit in order");
-            if (row + 1 < t.rows) {
-                for (int i = 0; i < 4; i++) {
-                    move(t, 2, r);
-                }
-            }
+    /** 沿生成器给出的见证路线（solution）走完刻盘：必须零错误、步数等于标准步数并收笔。 */
+    private static void solve(Trial t, Rules r) {
+        int[] path = t.solution;
+        check(path != null && path.length >= 2, "board has a witness path");
+        assertEquals(t.par, path.length - 1, "par equals witness path steps");
+        for (int i = 1; i < path.length; i++) {
+            int a = path[i - 1], b = path[i];
+            int dc = b % t.cols - a % t.cols, dr = b / t.cols - a / t.cols;
+            int dir = dr < 0 ? 0 : dc > 0 ? 1 : dr > 0 ? 2 : 3;
+            move(t, dir, r);
         }
-        check(t.done && t.errors == 0 && t.quality(r) == r.caps[t.difficulty], "clean run caps quality");
+        check(t.done, "witness path reaches goal with all eyes lit");
+        check(t.errors == 0, "witness path takes no error");
+        assertEquals(t.par, t.steps, "witness path needs exactly par steps");
+        assertEquals(t.rows, t.next, "witness path lights every eye");
     }
 
     private static Trial trial(String game, int d, long seed, Rules r) {
         return new Trial(game, "blade", "", d, 12, 0, seed, 10, (int) (seed % 17), false, r);
+    }
+
+    /** 白盒刻盘：直接摆一张小盘验证规则（起点固定在 0 号格）。 */
+    private static Trial board(int d, Rules r, int cols, int rows, int[] grid) {
+        Trial t = trial("rune", d, 1, r);
+        t.cols = cols;
+        t.rows = rows;
+        t.goal = 0;
+        for (int i = 0; i < grid.length; i++) if (grid[i] == 3) t.goal = i;
+        t.grid = grid;
+        t.position = 0;
+        t.next = 0;
+        t.errors = 0;
+        t.steps = 0;
+        t.time = 0;
+        t.done = false;
+        t.par = 3;
+        t.trail = new int[cols * cols];
+        t.trail[0] = 0;
+        t.trailLen = 1;
+        return t;
     }
 
     @Test
@@ -64,9 +74,23 @@ class CraftTrialTest {
             for (int seed = 0; seed < 256; seed++) {
                 Trial a = trial("rune", d, seed, r);
                 Trial b = trial("rune", d, seed, r);
-                check(Arrays.equals(a.grid, b.grid), "same seed -> same maze");
-                walk(a, r, false);
-                walk(b, r, true);
+                check(Arrays.equals(a.grid, b.grid), "same seed -> same board");
+                assertEquals(7 + d, a.cols, "board size follows difficulty");
+                assertEquals(3 + d, a.rows, "eye count follows difficulty");
+                assertTrue(a.par >= a.rows + 2, "par leaves room for every eye");
+                assertTrue(a.par <= Math.round(2.6f * a.cols) + 8, "par stays near target length: " + a.par);
+                int walls = 0, eyes = 0;
+                for (int cell : a.grid) {
+                    if (cell == 0) walls++;
+                    else if (cell >= 4) eyes++;
+                }
+                assertEquals(Math.round(a.cols * a.cols * (r.runeObstacleBase + r.runeObstacleStep * d)), walls,
+                        "obstacle cells are actually placed off the witness path");
+                assertEquals(3 + d, eyes, "every eye is placed once");
+
+                solve(a, r);
+                check(a.quality(r) == r.caps[d], "clean carve run reaches difficulty cap");
+                solve(b, r);
 
                 Trial hammer = trial("forge", d, seed, r);
                 for (int i = 0; i < 10; i++) {
@@ -167,18 +191,109 @@ class CraftTrialTest {
         check(up.acceptPolish(com.morrow.glorymod.polish.PolishTools.CLOTH, -3, 350, r) && up.done, "improve cloth finishes");
 
         Trial wrong = trial("rune", 2, 12, r);
-        move(wrong, 0, r);
-        check(wrong.errors == 1 && wrong.position == 0, "wall bump counts error and keeps position");
+        int before = wrong.position;
+        int wallDir = -1;
+        for (int d = 0; d < 4 && wallDir < 0; d++) {
+            int dc = d == 1 ? 1 : d == 3 ? -1 : 0, dr = d == 0 ? -1 : d == 2 ? 1 : 0;
+            int c = before % wrong.cols + dc, rw = before / wrong.cols + dr;
+            if (c < 0 || rw < 0 || c >= wrong.cols || rw >= wrong.cols || wrong.grid[rw * wrong.cols + c] == 0) wallDir = d;
+        }
+        check(wallDir >= 0, "start cell has at least one blocked direction");
+        move(wrong, wallDir, r);
+        check(wrong.errors == 1 && wrong.position == before, "wall bump counts error and keeps position");
+    }
+
+    @Test
+    void runeUndoPopsBackAndOldTrailCannotBeReentered() {
+        Rules r = new Rules();
+        // 3×3 全通：0=起点，8=终点
+        Trial t = board(2, r, 3, 0, new int[]{2, 1, 1, 1, 1, 1, 1, 1, 3});
+        move(t, 1, r); // 0 -> 1
+        move(t, 1, r); // 1 -> 2
+        move(t, 2, r); // 2 -> 5
+        move(t, 3, r); // 5 -> 4
+        assertEquals(4, t.position, "walked around the loop");
+        check(t.errors == 0, "no error so far");
+        move(t, 0, r); // 4 -> 1：旧痕且不是上一步（上一步是 5）→ 刻歪
+        check(t.errors == 1 && t.position == 4, "old trail (not the previous step) is rejected with an error");
+        move(t, 1, r); // 4 -> 5：上一步 → 回刀撤销
+        check(t.errors == 1 && t.position == 5 && t.trailLen == 4, "stepping back to the previous cell pops the last step");
+        move(t, 3, r); // 5 -> 4：刚被撤销的格子可以重新进入，不再算旧痕
+        check(t.errors == 1 && t.position == 4 && t.trailLen == 5, "undone cell can be entered again without error");
+    }
+
+    @Test
+    void runeEyesMustBeLitInOrderAndBeforeGoal() {
+        Rules r = new Rules();
+        // 2×3：0=起点，1=符眼0，2=符眼1，3/4=走道，5=终点
+        int[] g = {2, 4, 5, 1, 1, 3};
+        Trial t = board(0, r, 3, 2, g);
+        move(t, 2, r); // 0 -> 3
+        move(t, 1, r); // 3 -> 4
+        move(t, 1, r); // 4 -> 5（终点）：符眼未点全 → 刻歪、不进格
+        check(t.errors == 1 && t.position == 4 && !t.done, "goal is blocked until every eye is lit");
+        move(t, 0, r); // 4 -> 1：符眼0 按序点亮
+        check(t.errors == 1 && t.position == 1 && t.next == 1, "first eye lights in order");
+        move(t, 1, r); // 1 -> 2：符眼1 点亮
+        check(t.next == 2, "second eye lights in order");
+        move(t, 2, r); // 2 -> 5：点全后收笔
+        check(t.done && t.errors == 1, "goal completes the carve once all eyes are lit");
+
+        Trial outOfOrder = board(0, r, 3, 2, g);
+        move(outOfOrder, 1, r); // 0 -> 1（符眼0）
+        outOfOrder.next = 0;    // 人为退回：此时 2 号格是符眼1，顺序不符
+        move(outOfOrder, 1, r);
+        check(outOfOrder.errors == 1 && outOfOrder.position == 1 && outOfOrder.next == 0,
+                "eye entered out of order is a miss and does not move");
+    }
+
+    @Test
+    void runeLitEyeStaysPassableAfterUndo() {
+        Rules r = new Rules();
+        // 2×2：0=起点，1=符眼1，2=走道，3=终点；rows=1
+        Trial t = board(2, r, 2, 1, new int[]{2, 4, 1, 3});
+        move(t, 1, r); // 0 -> 1：点亮符眼 1
+        check(t.next == 1 && t.errors == 0, "eye 1 lit");
+        move(t, 3, r); // 1 -> 0：回刀
+        check(t.position == 0 && t.trailLen == 1 && t.next == 1, "undo keeps the lit eye");
+        move(t, 1, r); // 0 -> 1：再次进入已点亮的符眼应被允许
+        check(t.errors == 0 && t.position == 1 && t.next == 1,
+                "lit eye can be crossed again without error: " + t.feedback);
+        move(t, 2, r); // 1 -> 3：收笔
+        check(t.done && t.errors == 0, "goal completes after crossing the lit eye again");
+    }
+
+    @Test
+    void runeQualityUsesErrorsAndStepSlack() {
+        Rules r = new Rules();
+        // 2×2 全通：0=起点，1/2=走道，3=终点；par=3
+        int[] g = {2, 1, 1, 3};
+
+        Trial clean = board(2, r, 2, 0, g);
+        move(clean, 1, r); // 0 -> 1
+        move(clean, 3, r); // 1 -> 0（回刀）
+        move(clean, 1, r); // 0 -> 1
+        move(clean, 2, r); // 1 -> 3 收笔：steps=4，多一步 → 扣 (1/3)×slowPenalty
+        check(clean.done && clean.errors == 0 && clean.steps == 4, "finished with one extra stroke step");
+        assertEquals(1f - r.slowPenalty / 3f, clean.quality(r), 1e-4, "extra step beyond slack costs slowPenalty pro rata");
+
+        Trial bump = board(2, r, 2, 0, g);
+        move(bump, 0, r); // 出界：刻歪一次（计一步），但随后仍按 par 走完
+        check(bump.errors == 1 && bump.position == 0, "boundary bump counts as error");
+        move(bump, 1, r); // 0 -> 1
+        move(bump, 2, r); // 1 -> 3
+        check(bump.done && bump.errors == 1 && bump.steps == 3, "finished at par with one error");
+        assertEquals(1f - r.wallPenalty, bump.quality(r), 1e-4, "one error lowers quality by wallPenalty");
     }
 
     @Test
     void gemHasNoMazeTrialButRuneKeepsIt() {
         Rules r = new Rules();
         Trial gem = new Trial("gem", "blade", "minecraft:quartz", 0, 0, 0, 7L, 1, 1, false, r);
-        assertNull(gem.grid, "gem no longer builds a maze grid");
-        assertFalse(gem.accept(0, 100, r), "gem rejects maze movement input");
+        assertNull(gem.grid, "gem no longer builds a carve board");
+        assertFalse(gem.accept(0, 100, r), "gem rejects carve movement input");
         Trial rune = new Trial("rune", "blade", "", 0, 0, 0, 7L, 10, 1, false, r);
-        assertTrue(rune.grid != null && rune.grid.length > 0, "rune still builds its maze");
+        assertTrue(rune.grid != null && rune.grid.length == rune.cols * rune.cols, "rune builds its carve board");
     }
 
     @Test

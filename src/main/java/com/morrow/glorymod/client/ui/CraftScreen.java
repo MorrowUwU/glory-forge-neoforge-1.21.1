@@ -1,5 +1,6 @@
 package com.morrow.glorymod.client.ui;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.morrow.glorymod.client.render.PartMeshRenderer;
 import com.morrow.glorymod.craft.*;
@@ -103,6 +104,8 @@ public final class CraftScreen extends Screen {
     private String model = "";                                  // 玩家可选的宝石形状（GemStyleCatalog.SHAPES 中的模型名）
     private boolean draggingArt = false, draggingSticker = false, rotatingPreview = false;
     private int lastCell = -1;
+    private int heldLastMs = -1;                                // 铭文刻符按住方向键连续走的上次发键时刻
+    private int heldBlockedDir = -1;                            // 连走顶到墙/非法格的方向：松手或换向前不再连发（避免刻歪刷屏）
     private double rotLastX, rotLastY;
     private float previewZoom = 1f;                             // 预览区滚轮缩放（1=适配边框）
     private ClientWorkbenchUI.CraftPartPreview preview;
@@ -231,8 +234,30 @@ public final class CraftScreen extends Screen {
         }
         if(t!=null && !t.done){
             if(t.kind.equals("forge")&&key==32)play(0);
-            if(t.kind.equals("rune")){int dir=switch(key){case 87,265->0;case 68,262->1;case 83,264->2;case 65,263->3;default->-1;};if(dir>=0)play(dir);}
+            if(t.kind.equals("rune")){int dir=switch(key){case 87,265->0;case 68,262->1;case 83,264->2;case 65,263->3;default->-1;};if(dir>=0){heldBlockedDir=-1;play(dir);heldLastMs=elapsed();}}
         }return true;
+    }
+    /** 铭文刻符：按住方向键/WASD 每 70ms 连续走一格（单击仍由 keyPressed 立即响应）。 */
+    private static final int RUNE_REPEAT_MS=70;
+    private int heldDir(){
+        long win=Minecraft.getInstance().getWindow().getWindow();
+        if(InputConstants.isKeyDown(win,87)||InputConstants.isKeyDown(win,265))return 0;
+        if(InputConstants.isKeyDown(win,68)||InputConstants.isKeyDown(win,262))return 1;
+        if(InputConstants.isKeyDown(win,83)||InputConstants.isKeyDown(win,264))return 2;
+        if(InputConstants.isKeyDown(win,65)||InputConstants.isKeyDown(win,263))return 3;
+        return -1;
+    }
+    @Override public void tick(){
+        super.tick();
+        if(t==null||t.done||!t.kind.equals("rune")||editorMode()){heldLastMs=-1;heldBlockedDir=-1;return;}
+        int dir=heldDir();
+        if(dir<0){heldLastMs=-1;heldBlockedDir=-1;return;}
+        if(dir==heldBlockedDir)return;                          // 顶着墙/未轮到的符眼：不再每 70ms 记一次刻歪
+        int ms=elapsed();
+        if(heldLastMs>=0 && ms-heldLastMs<RUNE_REPEAT_MS)return;
+        int errBefore=t.errors;
+        play(dir);heldLastMs=ms;
+        if(t.errors>errBefore)heldBlockedDir=dir;
     }
     @Override public boolean mouseClicked(double a,double b,int button){
         if(button==0){
@@ -316,6 +341,22 @@ public final class CraftScreen extends Screen {
     }
     private void text(GuiGraphics g,int a,int b,String label,int color){g.drawString(font,label,x+a,y+b,color,false);}
     private void center(GuiGraphics g,int b,String s,int c){g.drawCenteredString(font,s,x+bw/2,y+b,c);}
+    /** 3×5 像素数字，用于在刻盘符眼格上标顺序（1~9），以 (cx,cy) 为中心、每像素 s 大小绘制。 */
+    private static void runeDigit(GuiGraphics g,int d,int cx,int cy,int s,int color){
+        int[][] p=switch(d){
+            case 1->new int[][]{{0,1,0},{1,1,0},{0,1,0},{0,1,0},{1,1,1}};
+            case 2->new int[][]{{1,1,1},{0,0,1},{1,1,1},{1,0,0},{1,1,1}};
+            case 3->new int[][]{{1,1,1},{0,0,1},{1,1,1},{0,0,1},{1,1,1}};
+            case 4->new int[][]{{1,0,1},{1,0,1},{1,1,1},{0,0,1},{0,0,1}};
+            case 5->new int[][]{{1,1,1},{1,0,0},{1,1,1},{0,0,1},{1,1,1}};
+            case 6->new int[][]{{1,1,1},{1,0,0},{1,1,1},{1,0,1},{1,1,1}};
+            case 7->new int[][]{{1,1,1},{0,0,1},{0,0,1},{0,0,1},{0,0,1}};
+            case 8->new int[][]{{1,1,1},{1,0,1},{1,1,1},{1,0,1},{1,1,1}};
+            default->new int[][]{{1,1,1},{1,0,1},{1,1,1},{0,0,1},{1,1,1}};
+        };
+        int ox=cx-3*s/2, oy=cy-5*s/2;
+        for(int yy=0;yy<5;yy++)for(int xx=0;xx<3;xx++)if(p[yy][xx]!=0)g.fill(ox+xx*s,oy+yy*s,ox+(xx+1)*s,oy+(yy+1)*s,color);
+    }
     /** 复古铜金按钮：铜边 + 深棕底，hover 亮金边/金文字。 */
     private void button(GuiGraphics g,int a,int b,int w,String s,Runnable action){
         var h=new Hit(x+a,y+b,w,17,action);hits.add(h);boolean over=h.contains(mx,my);
@@ -1277,12 +1318,43 @@ public final class CraftScreen extends Screen {
                 button(g,60,136,180,"锤击  /  空格",()->play(0));center(g,164,"绿色完美 · 铜色良好 · 深红失误",DIM);
             }
             case "rune" -> {
-                center(g,25,"方向键或 WASD · 依次经过金色符文 · 刻歪 "+t.errors,WHITE);
-                int size=Math.min(10,129/(4*t.rows-1));int left=x+150-13*size/2;
-                for(int i=0;i<t.grid.length;i++){int k=t.grid[i];if(k==0)continue;int a=left+i%13*size,b=y+40+i/13*size,m=k==2?size/3:0;
-                    int fill=k>=3?(k<3+t.next?OK:GOLD):CELL;
-                    g.fill(a,b+m,a+size,b+size-m,fill);if(t.position==i)g.fill(a,b,a+size,b+size,WHITE);}
-                center(g,174,t.next+" / "+t.rows+" 节点 · "+ms/1000+" / "+t.target(r)/1000+" 秒 · "+t.feedback,ACCENT);
+                // 一笔刻符（docs/59）：n×n 刻盘，起点起笔 → 按 1→2→… 顺序过符眼 → 点全后走进终点收笔；旧痕不可再刻，踩回上一步=回刀。
+                center(g,24,"方向键/WASD · 按 1→"+t.rows+" 顺序过符眼再收笔 · 刻歪 "+t.errors,WHITE);
+                int n=Math.max(1,t.cols), cs=Math.min(15,126/n), size=n*cs;
+                int left=x+150-size/2, top=y+40;
+                g.fill(left-2,top-2,left+size+1,top-1,LINE);g.fill(left-2,top+size,left+size+1,top+size+1,LINE);
+                g.fill(left-2,top-2,left-1,top+size+1,LINE);g.fill(left+size,top-2,left+size+1,top+size+1,LINE);
+                boolean[] used=new boolean[t.grid.length];
+                if(t.trail!=null)for(int i=0;i<Math.min(t.trailLen,t.trail.length);i++)used[t.trail[i]]=true;
+                for(int i=0;i<t.grid.length;i++){
+                    int k=t.grid[i];
+                    int a=left+i%n*cs, b=top+i/n*cs, cx=a+cs/2, cy=b+cs/2;
+                    if(k==0){ // 障格：深色实心块，棋盘完整可见
+                        g.fill(a,b,a+cs-1,b+cs-1,INPUT);
+                        g.fill(a,b,a+cs-1,b+1,DANGER_DEEP);g.fill(a,b,a+1,b+cs-1,DANGER_DEEP);
+                        continue;
+                    }
+                    g.fill(a,b,a+cs-1,b+cs-1,used[i]?CELL_HOVER:CELL);
+                    if(k==2){ // 起点：金色实心点
+                        g.fill(cx-3,cy-3,cx+3,cy+3,GOLD);
+                    } else if(k==3){ // 终点：金色双圈
+                        g.fill(cx-5,cy-5,cx+5,cy+5,GOLD);g.fill(cx-3,cy-3,cx+3,cy+3,PANEL);g.fill(cx-1,cy-1,cx+1,cy+1,GOLD);
+                    } else if(k>=4){ // 符眼：格面填色 + 数字 1..N；绿=已点亮，金=下一个，铜=未到
+                        int idx=k-4;
+                        boolean lit=idx<t.next, nextOne=idx==t.next;
+                        g.fill(a+1,b+1,a+cs-1,b+cs-1,lit?OK:nextOne?GOLD:BTN_LINE);
+                        runeDigit(g,idx+1,cx,cy,cs>=14?2:1,PANEL);
+                        if(nextOne){
+                            g.fill(a,b,a+cs-1,b+1,WHITE);g.fill(a,b+cs-2,a+cs-1,b+cs-1,WHITE);
+                            g.fill(a,b,a+1,b+cs-1,WHITE);g.fill(a+cs-2,b,a+cs-1,b+cs-1,WHITE);
+                        }
+                    }
+                    if(i==t.position){
+                        g.fill(a,b,a+cs-1,b+1,WHITE);g.fill(a,b+cs-2,a+cs-1,b+cs-1,WHITE);
+                        g.fill(a,b,a+1,b+cs-1,WHITE);g.fill(a+cs-2,b,a+cs-1,b+cs-1,WHITE);
+                    }
+                }
+                center(g,174,"符眼 "+t.next+"/"+t.rows+" · 步数 "+t.steps+" / 标准 "+t.par+" · "+t.feedback,ACCENT);
             }
         }
         button(g,10,194,126,"放弃并重选",this::reset);button(g,143,194,146,"保存并返回",this::onClose);
