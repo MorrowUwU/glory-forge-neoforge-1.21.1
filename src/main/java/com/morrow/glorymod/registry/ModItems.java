@@ -66,6 +66,9 @@ public final class ModItems {
             ITEMS.register("polishing_oil", () -> new Item(new Item.Properties().stacksTo(64)));
     public static final DeferredItem<Item> CLOTH =
             ITEMS.register("cloth", () -> new Item(new Item.Properties().stacksTo(64)));
+    /** 打磨可选道具（占位贴图）：每次打磨消耗 1 个，提高随机品质落在高品质区间的概率。 */
+    public static final DeferredItem<Item> POLISH_POWDER =
+            ITEMS.register("polish_powder", () -> new Item(new Item.Properties().stacksTo(64)));
 
     private ModItems() {
     }

@@ -16,7 +16,18 @@ public final class Rules {
         try {
             if(!Files.exists(path)) Files.writeString(path,Format.JSON.toJson(defaults));
             Rules r=Format.JSON.fromJson(Files.readString(path),Rules.class);
-            if(r.caps.length==3 && r.caps[0]>0 && r.caps[0]<=r.caps[1] && r.caps[1]<1 && r.caps[2]==1 && r.runes.length>0 && r.runes.length<=16 && r.periodMs>500 && r.complexityPerHit>0 && r.partsPerHit>0 && r.maxBaseHits>=2 && r.complexityPeriodMs>=0 && r.complexityWindowFactor>=0 && r.overchargePerHit>=0 && r.maxExtraGroups>=1 && r.maxQuality>=1 && r.good>=r.perfect && r.perfect>0 && r.decayAt>0 && r.polishMs>0 && r.mazeMs>0 && r.retryCap>0 && r.polishSlots>0 && r.durabilityLock>=1 && r.switchCost>=0 && r.mazeFacesStep>0 && r.facesPerLevel>0 && r.minPeriodMs>0 && r.extraHits>0 && r.minimumIntegrity>=0 && r.minimumIntegrity<=1 && r.guarantee<r.floor && r.polishGain>=0 && r.polishImproveScale>=0 && r.polishMax>0 && r.polishCost!=null && r.polishChargePerDurability>=0 && r.polishChargePerHit>=0 && r.slotLevels!=null && Arrays.stream(r.runes).allMatch(n->n!=null&&n.name!=null&&n.template!=null&&n.cost!=null&&n.effect!=null&&n.amount>=0&&n.level>0&&n.weight>=0&&n.weight<=1))return r;
+            if(r!=null){
+                // 旧配置文件缺少新字段时回填默认值（Gson 直接分配对象，缺失字段为 0）
+                Rules d=defaults;
+                if(!(r.polishQualitySigma>0)) r.polishQualitySigma=d.polishQualitySigma;
+                if(!(r.polishQualityMean>0)) r.polishQualityMean=d.polishQualityMean;
+                if(!(r.polishQualityMin>0)) r.polishQualityMin=d.polishQualityMin;
+                if(!(r.polishPowderMeanBonus>0)) r.polishPowderMeanBonus=d.polishPowderMeanBonus;
+                if(r.polishPowder==null||r.polishPowder.isBlank()) r.polishPowder=d.polishPowder;
+            }
+            if(r!=null && r.caps.length==3 && r.caps[0]>0 && r.caps[0]<=r.caps[1] && r.caps[1]<1 && r.caps[2]==1 && r.runes.length>0 && r.runes.length<=16 && r.periodMs>500 && r.complexityPerHit>0 && r.partsPerHit>0 && r.maxBaseHits>=2 && r.complexityPeriodMs>=0 && r.complexityWindowFactor>=0 && r.overchargePerHit>=0 && r.maxExtraGroups>=1 && r.maxQuality>=1 && r.good>=r.perfect && r.perfect>0 && r.decayAt>0 && r.polishMs>0 && r.mazeMs>0 && r.retryCap>0 && r.polishSlots>0 && r.durabilityLock>=1 && r.switchCost>=0 && r.mazeFacesStep>0 && r.facesPerLevel>0 && r.minPeriodMs>0 && r.extraHits>0 && r.minimumIntegrity>=0 && r.minimumIntegrity<=1 && r.guarantee<r.floor && r.polishGain>=0 && r.polishImproveScale>=0 && r.polishMax>0 && r.polishCost!=null && r.polishChargePerDurability>=0 && r.polishChargePerHit>=0
+                && r.polishQualitySigma>0 && r.polishQualityMin>0 && r.polishQualityMin<=1 && r.polishQualityMean>=r.polishQualityMin && r.polishQualityMean<=1
+                && r.polishPowderMeanBonus>=0 && r.polishPowder!=null && r.slotLevels!=null && Arrays.stream(r.runes).allMatch(n->n!=null&&n.name!=null&&n.template!=null&&n.cost!=null&&n.effect!=null&&n.amount>=0&&n.level>0&&n.weight>=0&&n.weight<=1))return r;
         } catch(Exception ex){com.morrow.glorymod.GloryForge.LOGGER.warn("工艺配置读取失败",ex);}
         return defaults;
     }
@@ -44,8 +55,12 @@ public final class Rules {
     public float wallPenalty=.08f, slowPenalty=.45f, retryCap=.9f, polishBonus=.25f, trapCost=.12f, reward=.06f;
     /** 打磨（docs/54-A）：每次打磨按品质与剩余空间累积方向加成；单方向上限 polishMax（0.25=+25%）。 */
     public float polishGain=0.12f, polishMax=0.25f;
-    /** 提升打磨（首次清理之后）无品质/失误判定，方向加成按该倍率调低。 */
+    /** 提升打磨（首次清理之后）的方向加成倍率（品质仍为随机正态分布）。 */
     public float polishImproveScale=0.4f;
+    /** 打磨品质随机（docs/54 打磨第二版）：正态分布 N(mean, sigma) 截断到 [min, 1]；抛光粉把均值上调 powderMeanBonus（提高落在高品质区间的概率）。 */
+    public float polishQualityMean=0.55f, polishQualitySigma=0.18f, polishQualityMin=0.35f, polishPowderMeanBonus=0.20f;
+    /** 可选打磨道具：每次打磨最多消耗 1 个，提升品质均值。 */
+    public String polishPowder="glory_forge:polish_powder";
     /** 每次打磨消耗的磨料（空字符串=不消耗）。 */
     public String polishCost="minecraft:flint";
     public int polishCostAmount=1;

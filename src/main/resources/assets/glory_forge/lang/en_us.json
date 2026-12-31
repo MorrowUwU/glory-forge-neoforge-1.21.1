@@ -179,5 +179,6 @@
   "weapon_name.grade.fine": "Fine",
   "weapon_name.grade.good": "Refined",
   "weapon_name.grade.normal": "Crude",
-  "weapon_name.form_suffix": " · %s-Form"
+  "weapon_name.form_suffix": " · %s-Form",
+  "item.glory_forge.polish_powder": "Polishing Powder"
 }

@@ -101,7 +101,8 @@ class CraftTrialTest {
                 check(polish.acceptPolish(com.morrow.glorymod.polish.PolishTools.CLOTH, -1, pms, r), "cloth stroke accepted");
                 pms += 120;
                 check(polish.acceptPolish(com.morrow.glorymod.polish.PolishTools.CLOTH, -3, pms, r), "cloth completion finishes");
-                check(polish.done && polish.quality(r) == r.caps[d], "clean polish reaches cap");
+                check(polish.done && polish.quality(r) >= r.polishQualityMin && polish.quality(r) <= 1f,
+                        "clean polish completes with seeded random quality in range");
                 assertFalse(polish.acceptPolish(com.morrow.glorymod.polish.PolishTools.COARSE, 0, pms + 200, r),
                         "done polish rejects extra input");
             }
@@ -109,16 +110,15 @@ class CraftTrialTest {
     }
 
     @Test
-    void polishWrongToolCountsErrorAndLowersQuality() {
+    void polishMistakesDoNotPenalizeAndQualityIsSeededGaussian() {
         Rules r = new Rules();
-        var tools = com.morrow.glorymod.polish.PolishTools.class;
         Trial p = trial("polish", 1, 7, r);
         p.initPolish(0, new int[]{com.morrow.glorymod.polish.Blemishes.OXIDE});
-        check(p.acceptPolish(com.morrow.glorymod.polish.PolishTools.PLANISH, 0, 200, r), "wrong tool accepted as miss");
-        check(p.errors == 1 && p.pStage[0] == 0, "wrong tool counts error without progress");
+        check(p.acceptPolish(com.morrow.glorymod.polish.PolishTools.PLANISH, 0, 200, r), "wrong tool accepted as feedback");
+        check(p.errors == 0 && p.pStage[0] == 0, "wrong tool does not progress and is not counted as error");
         check(!p.lastStepValid, "wrong tool is not a valid step (no material consumed)");
-        check(p.acceptPolish(com.morrow.glorymod.polish.PolishTools.OIL, -1, 400, r), "oil before clean is a miss");
-        check(p.errors == 2 && p.polishPhase == 0, "oil blocked until spots clean");
+        check(p.acceptPolish(com.morrow.glorymod.polish.PolishTools.OIL, -1, 400, r), "oil before clean rejected as feedback");
+        check(p.errors == 0 && p.polishPhase == 0, "oil blocked until spots clean");
         check(!p.lastStepValid, "wrong phase is not a valid step");
         int ms = 600;
         for (int tool : com.morrow.glorymod.polish.PolishTools.requiredSteps(com.morrow.glorymod.polish.Blemishes.OXIDE)) {
@@ -130,11 +130,36 @@ class CraftTrialTest {
         check(p.acceptPolish(com.morrow.glorymod.polish.PolishTools.OIL, -2, ms, r), "oil completion accepted");
         ms += 120;
         check(p.acceptPolish(com.morrow.glorymod.polish.PolishTools.CLOTH, -3, ms, r), "cloth completion accepted");
-        check(p.done && p.quality(r) < r.caps[1] && p.quality(r) >= r.floor, "errors lower quality but respect floor");
-        // 提升打磨（mode=1）没有修瑕疵步骤，直接从上油开始
+        check(p.done, "polish finishes");
+        float q = p.quality(r);
+        check(q >= r.polishQualityMin && q <= 1f, "quality in range: " + q);
+        // 同种子确定性：重复生成/查询结果一致
+        Trial again = trial("polish", 1, 7, r);
+        again.initPolish(0, new int[]{com.morrow.glorymod.polish.Blemishes.OXIDE});
+        check(Math.abs(again.polishQuality(r) - q) < 1e-6f, "same seed -> same random quality");
+        // 抛光粉（charm=1）抬高分布均值：同种子不降低品质，多次种子平均更高
+        Trial plain = trial("polish", 1, 12345, r);
+        plain.initPolish(1, new int[0], 0);
+        Trial powder = trial("polish", 1, 12345, r);
+        powder.initPolish(1, new int[0], 1);
+        check(powder.polishQuality(r) >= plain.polishQuality(r), "powder never lowers same-seed quality");
+        double sum0 = 0, sum1 = 0;
+        int n = 64;
+        for (int i = 0; i < n; i++) {
+            Trial a = trial("polish", 1, 1000 + i, r);
+            a.initPolish(1, new int[0], 0);
+            Trial b = trial("polish", 1, 1000 + i, r);
+            b.initPolish(1, new int[0], 1);
+            sum0 += a.polishQuality(r);
+            sum1 += b.polishQuality(r);
+        }
+        check(sum1 / n > sum0 / n + 0.05, "powder raises average quality: " + (sum0 / n) + " -> " + (sum1 / n));
+        // 提升打磨（mode=1）没有修瑕疵步骤，直接从上油开始；品质同样随机（不再固定为 1）
         Trial up = trial("polish", 1, 9, r);
         up.initPolish(1, new int[0]);
         check(up.polishPhase == 1 && up.pKind.length == 0 && up.polishSpotsLeft() == 0, "improve polish starts at oiling");
+        float upQ = up.quality(r);
+        check(upQ >= r.polishQualityMin && upQ <= 1f, "improve mode uses random quality too: " + upQ);
         check(up.acceptPolish(com.morrow.glorymod.polish.PolishTools.OIL, -2, 200, r) && up.polishPhase == 2, "improve oil advance");
         check(up.lastStepValid, "oil completion consumes and advances");
         check(up.acceptPolish(com.morrow.glorymod.polish.PolishTools.OIL, -1, 250, r), "wrong tool in improve is ignored without error");

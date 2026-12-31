@@ -41,6 +41,7 @@ public final class ModCreativeTabs {
                         output.accept(ModItems.FINE_WHETSTONE);
                         output.accept(ModItems.POLISHING_OIL);
                         output.accept(ModItems.CLOTH);
+                        output.accept(ModItems.POLISH_POWDER);
                     })
                     .build());
 

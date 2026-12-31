@@ -340,7 +340,13 @@ public final class CraftServer {
                 // 提升打磨不再有修瑕疵步骤，直接从抛光油开始（只消耗对应工具材料与打磨度）
                 kinds=new int[0];
             }
-            t.initPolish(cleanup?0:1,kinds);
+            // 抛光粉（可选）：每次打磨最多 1 个，提升随机品质均值；在 bill 中记录并在结算时统一扣除
+            int powder=q.extraGroups()>0?1:0;
+            if(powder>0){
+                String powderId=R.polishPowder==null||R.polishPowder.isBlank()?"glory_forge:polish_powder":R.polishPowder;
+                cost(powderId,powder);
+            }
+            t.initPolish(cleanup?0:1,kinds,powder);
             if(q.mode()>=1 && q.mode()<=3){result("打磨需要完成工序交互");return;}
         }
         if(kind.equals("rune")&&!rune(t))return;
@@ -352,7 +358,7 @@ public final class CraftServer {
             if(err!=null){result(err);return;}
         }
         if(q.mode()>=1 && q.mode()<=3){apply(t,q.mode()==1?R.guarantee:q.mode()==2?R.expertQuality:R.masterQuality);return;}
-        Runnable begin=()->{store(new Save(player.getUUID(),revision(forge),t));clock(t);CraftPacket.send(player,new View(kind,t.part,t.item,R,t,"",0,0,List.of(),"",-1,.5f,.5f));};
+        Runnable begin=()->{store(new Save(player.getUUID(),revision(forge),t));clock(t);CraftPacket.send(player,new View(kind,t.part,t.item,R,t,"",forge?0:faces(part,false),forge?0:slots(part),List.of(),"",-1,.5f,.5f));};
         if(forge)AssemblyService.forge(player,bench,-1,bill,begin);else begin.run();
     }
     private void key(Request q){
@@ -438,8 +444,8 @@ public final class CraftServer {
                 PolishState old = p.polish();
                 int dir = Math.max(0, Math.min(3, t.point));
                 float cur = old == null ? 0f : old.bonus(dir);
-                // 提升打磨不做品质/失误判定（固定按满值结算），但方向加成按 polishImproveScale 调低
-                float gainQ = t.polishMode == 1 ? 1f : q;
+                // 打磨品质为随机正态分布（首次清理与提升打磨都有）；提升打磨方向加成按 polishImproveScale 调低
+                float gainQ = q;
                 float gainPerFull = R.polishGain * (t.polishMode == 1 ? Math.max(0f, R.polishImproveScale) : 1f);
                 PolishState next = com.morrow.glorymod.polish.PolishRules.apply(p, old, dir, gainQ, gainPerFull, R.polishMax);
                 if (t.polishMode == 0) {
@@ -453,6 +459,7 @@ public final class CraftServer {
                 changed = p.withPolish(next).withFinish(f.update(f.integrity(), f.uses() + 1, f.glow(), f.sparkle()));
                 resultOverride = (t.polishMode == 0 ? "首次打磨完成 · 已抛光" : "打磨完成")
                         + " · " + PolishState.DIR_NAMES[dir] + " +" + String.format(Locale.ROOT, "%.1f%%", gainBonus * 100f)
+                        + " · 品质 " + String.format(Locale.ROOT, "%.2f", q)
                         + (t.polishMode == 1 ? " · 打磨度已清零" : "");
             }
             case "gem" -> {
