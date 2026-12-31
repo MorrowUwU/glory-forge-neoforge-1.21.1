@@ -24,6 +24,8 @@ public final class Trial {
     public int[] pKind=new int[0], pStage=new int[0];
     /** 上一次 acceptPolish 是否为「有效步骤」（正确推进进度）；失误/错工具为 false，服务端只对有效步骤扣材料。 */
     public transient boolean lastStepValid;
+    /** 本次打磨是否投入了抛光粉（0/1）：把随机品质分布均值上调 polishPowderMeanBonus。 */
+    public int polishCharm;
     public float sum,baseSum,extraSum;
     public int[] grid;
     public String feedback="";
@@ -45,10 +47,27 @@ public final class Trial {
 
     /** 初始化打磨交互：mode 0=首次清理永久瑕疵（免费），1=提升打磨（消耗打磨度）。kinds 为本局光点类型（与客户端光点顺序一致）。 */
     public void initPolish(int mode,int[] kinds){
+        initPolish(mode,kinds,0);
+    }
+
+    /** charm=1 表示本次打磨投入了抛光粉（提升随机品质均值）。 */
+    public void initPolish(int mode,int[] kinds,int charm){
         polishMode=mode; pKind=kinds==null?new int[0]:kinds.clone(); pStage=new int[pKind.length];
         // 提升打磨（mode=1）没有瑕疵修理步骤，直接进入上油阶段（docs/54 第三轮反馈）
         polishPhase=mode==1?1:0; oil=0; wipe=0; next=0; errors=0; steps=0; time=0; feedback=mode==1?"用抛光油涂抹表面":"";
-        done=false;
+        polishCharm=Math.max(0,charm); done=false;
+    }
+
+    /**
+     * 打磨品质（docs/54 打磨第二版）：按开局种子生成确定性正态分布随机值 N(mean + charm×bonus, sigma)，
+     * z 截断到 ±3，再夹到 [polishQualityMin, 1]。同一局两端/多次调用结果一致；无难度分级。
+     */
+    public float polishQuality(Rules r){
+        double mean=r.polishQualityMean+(polishCharm>0?Math.max(0f,r.polishPowderMeanBonus):0.0);
+        double sigma=Math.max(0.0001,r.polishQualitySigma);
+        java.util.Random rnd=new java.util.Random(seed^0x9E3779B97F4A7C15L);
+        double z=Math.max(-3.0,Math.min(3.0,rnd.nextGaussian()));
+        return (float)Math.max(r.polishQualityMin,Math.min(1.0,mean+z*sigma));
     }
 
     /** 第 i 个光点所需的工序总数；越界返回 0。 */
@@ -74,13 +93,13 @@ public final class Trial {
         lastStepValid=false;
         var tools=com.morrow.glorymod.polish.PolishTools.class;
         if(polishPhase<=0){
-            if(spot<0){ errors++; feedback="空处操作 · 失误"; }
+            if(spot<0){ feedback="空处操作"; }
             else if(spot>=pKind.length) return false;
             else {
                 int kind=pKind[spot];
                 int[] req=com.morrow.glorymod.polish.PolishTools.requiredSteps(kind);
                 int st=pStage[spot];
-                if(st>=req.length){ errors++; feedback="此处已修好 · 失误"; }
+                if(st>=req.length){ feedback="此处已修好"; }
                 else if(req[st]==tool){
                     lastStepValid=true;
                     pStage[spot]++;
@@ -88,7 +107,7 @@ public final class Trial {
                     else feedback=com.morrow.glorymod.polish.PolishTools.toolName(tool)+" 处理中 · 下一步：还需细磨";
                     if(next>=pKind.length){ polishPhase=1; feedback="瑕疵已清 · 请用抛光油涂抹表面"; }
                 } else {
-                    errors++; feedback="工序错误 · 失误";
+                    feedback="工序错误";
                 }
             }
         } else if(polishPhase==1){
@@ -96,15 +115,13 @@ public final class Trial {
                 lastStepValid=true;
                 if(spot==-2){ polishPhase=2; oil=com.morrow.glorymod.polish.PolishTools.OIL_STEPS; feedback="油膜完成 · 用抹布擦亮"; }
                 else { oil=Math.min(com.morrow.glorymod.polish.PolishTools.OIL_STEPS,oil+1); feedback="上油 "+oil+" / "+com.morrow.glorymod.polish.PolishTools.OIL_STEPS; }
-            } else if(polishMode!=1){ errors++; feedback="当前需用「抛光油」· 失误"; }
-            else feedback="当前需要抛光油";
+            } else feedback="当前需用「抛光油」";
         } else if(polishPhase==2){
             if(tool==com.morrow.glorymod.polish.PolishTools.CLOTH){
                 lastStepValid=true;
                 if(spot==-3){ polishPhase=3; wipe=com.morrow.glorymod.polish.PolishTools.WIPE_STEPS; done=true; feedback="抛光完成"; }
                 else { wipe=Math.min(com.morrow.glorymod.polish.PolishTools.WIPE_STEPS,wipe+1); feedback="擦亮 "+wipe+" / "+com.morrow.glorymod.polish.PolishTools.WIPE_STEPS; }
-            } else if(polishMode!=1){ errors++; feedback="当前需用「抹布」· 失误"; }
-            else feedback="当前需要抹布";
+            } else feedback="当前需用「抹布」";
         }
         steps++; time=ms; return true;
     }
@@ -167,10 +184,10 @@ public final class Trial {
             float over=(float)(extraSum*r.overchargePerHit);
             return Math.min(r.maxQuality,Math.max(r.floor,base+over));
         }
-        if(kind.equals("polish") && polishMode==1) return 1f;
+        // 打磨：无难度、无失误判定，品质为按种子生成的正态分布随机值（抛光粉提升均值）
+        if(kind.equals("polish")) return polishQuality(r);
         float raw=switch(kind){
             case "rune" -> 1-errors*r.wallPenalty-Math.max(0,time/(float)target(r)-1)*r.slowPenalty;
-            case "polish" -> 1-errors*r.trapCost;
             default -> 1-errors*r.trapCost+(bonus?r.reward:0)-Math.max(0,(last-first)/(8f*r.polishMs)-1)*r.slowPenalty;
         };
         return Math.min(r.caps[difficulty],Math.max(r.floor,Math.min(1,raw)));

@@ -20,7 +20,6 @@ import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-/** docs/54-F：成品银武自动名（品质档 · 主材 · 类型 · 额外形态数）。 */
 class WeaponNamingTest {
 
     private static final ResourceLocation IRON = id("glory_forge:iron");
@@ -63,7 +62,7 @@ class WeaponNamingTest {
     void dominantMaterialUsesTotalVolumeAcrossParts() {
         List<PartState> parts = List.of(withFill("blade", IRON, 288), withFill("guard", GOLD, 200),
                 withFill("pommel", GOLD, 200));
-        assertEquals(GOLD, WeaponNaming.dominantMaterial(parts), "金累计 400mb > 铁 288mb");
+        assertEquals(GOLD, WeaponNaming.dominantMaterial(parts));
         assertEquals(IRON, WeaponNaming.dominantMaterial(List.of(withFill("blade", IRON, 500))));
         assertEquals(null, WeaponNaming.dominantMaterial(List.of(new PartState("bare", "blade", TPL, "m", 288,
                 List.of(), List.of(), TransformData.IDENTITY, false))));
@@ -77,9 +76,7 @@ class WeaponNamingTest {
         String perfectName = WeaponNaming.autoName(perfect, parts, Optional.empty()).getString();
         String crudeName = WeaponNaming.autoName(crude, parts, Optional.empty()).getString();
         assertTrue(perfectName != null && !perfectName.isEmpty());
-        assertNotEquals(perfectName, crudeName, "不同品质档自动名不同");
-
-        // 蓝图声明 2 个形态时名字追加形态后缀
+        assertNotEquals(perfectName, crudeName);
         BlueprintManifest m = new BlueprintManifest(1, id("glory_forge:name_bp"), "两形测试", "作者", SWORD,
                 List.of(new BlueprintFormRef(SWORD, SWORD, Optional.empty()),
                         new BlueprintFormRef(id("glory_forge:axe_form"), AXE, Optional.empty())),

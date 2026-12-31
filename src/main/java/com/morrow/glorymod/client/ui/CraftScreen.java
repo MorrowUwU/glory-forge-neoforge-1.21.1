@@ -79,7 +79,10 @@ public final class CraftScreen extends Screen {
     // ---- 打磨编辑状态（docs/54-A） ----
     private int polishDir = 0;                                  // 当前选择的打磨方向（PolishState.DIR_*）
     private int polishTool = 0;                                 // 当前选中的打磨工序工具（PolishTools 索引）
+    private boolean usePowder = false;                          // 本次打磨是否投入抛光粉（提升随机品质均值）
     private String notice = "";                                 // 打磨完成后在页面内显示的结果提示
+    private static Quaternionf savedPolishRot = null;           // 进入/退出打磨试炼时保持预览视角
+    private static float savedPolishZoom = 1f;
     private boolean foamDragging = false;
     private double foamLastX, foamLastY;
     private List<float[]> foamPoints;
@@ -141,6 +144,7 @@ public final class CraftScreen extends Screen {
         if(v.kind().equals("polish")){
             if(t!=null && t.polishMode==1) polishTool=t.polishPhase==2?PolishTools.CLOTH:PolishTools.OIL;
             else if(t==null && part!=null && isPolishedPart(part)) polishTool=PolishTools.OIL;
+            if(savedPolishRot!=null){previewRot.set(savedPolishRot);previewZoom=savedPolishZoom;}
         }
         if(v.kind().equals("rune") && t!=null){ runeSize=Finish.clampRuneSize(t.size); runeSlot=t.point==1?1:0; }
         else if(v.kind().equals("rune") && part!=null && part.finish().hasRune(0) && part.finish().runeFace()>=0 && !part.finish().runeArt().isEmpty()){
@@ -161,6 +165,11 @@ public final class CraftScreen extends Screen {
     public static void toggle(String kind,String part){CraftPacket.request(new Request("start",kind,part==null?"":part,"",0,0,0,0,0,0,0,"",-1,.5f,.5f,1f));}
     public static void receive(View view){
         var mc=Minecraft.getInstance();if(mc.player==null)return;
+        if(mc.screen instanceof CraftScreen cs && cs.v!=null && "polish".equals(cs.v.kind())){
+            // 打磨编辑页 ↔ 试炼页切换时保持模型旋转与缩放，避免瑕疵位置观感跳变
+            savedPolishRot=new Quaternionf(cs.previewRot);
+            savedPolishZoom=cs.previewZoom;
+        }
         if(mc.screen instanceof CraftScreen)mc.popGuiLayer();
         if(!view.message().isEmpty()){
             if(view.kind().equals("polish") && view.trial()==null){
@@ -199,9 +208,16 @@ public final class CraftScreen extends Screen {
             if(gemOwned(gid)<=0){ClientWorkbenchUI.hintStatus("! 宝石数量不足", true);return;}
             if(part!=null && v.slots()>0 && slot>part.gems().size())slot=Math.min(slot,part.gems().size());
         }
+        if(v.kind().equals("polish") && usePowder){
+            var mc=Minecraft.getInstance();
+            if(mc.player!=null && !mc.player.isCreative() && clientPowderCount()<=0){
+                ClientWorkbenchUI.hintStatus("! 缺少 抛光粉", true);return;
+            }
+        }
         CraftPacket.request(new Request("start",v.kind(),v.part(),item,mode,difficulty,rune?runeSlot:(v.kind().equals("polish")?polishDir:point),slot,0,0,0,
                 rune?RunePattern.encode(art):"", (rune||gem)?face:-1, (rune||gem)?posU:.5f, (rune||gem)?posV:.5f,
-                rune?runeSize:(gem?gemSize:1f), gem?GemStyleCatalog.normalizeModel(model):"", mode==4?extraGroups:0));
+                rune?runeSize:(gem?gemSize:1f), gem?GemStyleCatalog.normalizeModel(model):"",
+                mode==4?extraGroups:(v.kind().equals("polish")&&usePowder?1:0)));
     }
     private void play(int key){int ms=elapsed();if(t.accept(key,ms,r))CraftPacket.request(new Request("key",v.kind(),v.part(),"",0,0,0,0,key,ms,t.seed,"",-1,.5f,.5f,1f));}
     private void reset(){CraftPacket.request(new Request("cancel",v.kind(),v.part(),"",0,0,0,0,0,0,t.seed,"",-1,.5f,.5f,1f));open(v.kind(),v.part(),v.item());}
@@ -567,7 +583,9 @@ public final class CraftScreen extends Screen {
 
     private List<Blemishes.Spot> polishSessionSpots(){
         if(part==null)return List.of();
-        int faces=Math.max(1,v.faces());
+        // 面数必须与 3D 渲染的网格一致（试炼 View 曾发 0 导致只按 1 个面生成，与编辑页瑕疵位置/种类完全不同）
+        int faces=preview!=null&&preview.mesh()!=null&&!preview.mesh().faces().isEmpty()
+                ?preview.mesh().faces().size():Math.max(1,v.faces());
         if(polishTrialMode()){
             if(t.polishMode==0){
                 var all=Blemishes.spots(part,faces);
@@ -821,7 +839,6 @@ public final class CraftScreen extends Screen {
             g.fill(x+11,y+by+1,x+153,y+by+19,sel?0xFF6E5327:(over?BTN_HOVER:BTN));
             g.drawString(font,font.plainSubstrByWidth(label,136),x+14,y+by+6,sel?GOLD:(over?GOLD:WHITE),false);
         }
-        // 状态卡片：与方向按钮留出间距，用一条细分隔线区分
         int sy=138;
         g.fill(x+10,y+sy,x+154,y+sy,LINE);
         text(g,12,sy+8,"瑕疵 "+cleared+" / "+total+(polished?" · 已抛光":""),polished?OK:WHITE);
@@ -829,9 +846,16 @@ public final class CraftScreen extends Screen {
         text(g,12,sy+38,polished?"提升打磨需打磨度满 100%":"首次清理无需打磨度",polished?GOLD:DIM);
         text(g,12,sy+50,"每步消耗 1 个对应工具材料",DIM);
         text(g,12,sy+62,"方向上限 +"+PolishState.pct(r.polishMax),DIM);
+        float qm=r.polishQualityMean+(usePowder?Math.max(0f,r.polishPowderMeanBonus):0f);
+        String gradeLine="品质均值 "+Math.round(Math.min(1f,qm)*100)+"%";
+        if(r.polishPowderMeanBonus>0f)gradeLine+="（粉 +"+Math.round(r.polishPowderMeanBonus*100)+"%）";
+        text(g,12,sy+74,font.plainSubstrByWidth(gradeLine,142),DIM);
         if(!notice.isEmpty()){
-            int ny=216;
-            for(var line:font.split(Component.literal(notice),144)){g.drawString(font,line,x+12,y+ny,OK,false);ny+=11;}
+            int ny=224,lines=0;
+            for(var line:font.split(Component.literal(notice),144)){
+                if(lines>=2)break;
+                g.drawString(font,line,x+12,y+ny,OK,false);ny+=11;lines++;
+            }
         }
 
         // 中间：3D 预览
@@ -845,16 +869,21 @@ public final class CraftScreen extends Screen {
         // 右栏：工序工具
         drawPolishTools(g,324);
 
-        // 底部操作区：与内容区用分隔线隔开，按钮与提示同排
-        g.fill(x+10,y+244,x+450,y+244,LINE);
-        if(polished){
-            button(g,10,252,290,"开始打磨",()->begin(0));
-        }else{
-            button(g,10,252,140,new String[]{"普通","困难","极限"}[difficulty]+" · 上限 "+r.caps[difficulty],()->difficulty=(difficulty+1)%3);
-            button(g,158,252,142,"开始清理瑕疵",()->begin(0));
-        }
-        text(g,320,255,"按住 Shift",DIM);
-        text(g,320,267,"查看材料",DIM);
+        // 底部操作区：无难度分级；抛光粉为可选道具（每次打磨提升品质均值）
+        g.fill(x+10,y+248,x+450,y+248,LINE);
+        button(g,10,252,182,polished?"开始打磨":"开始清理瑕疵",()->begin(0));
+        button(g,198,252,124,(usePowder?"✓ ":"")+"抛光粉 ×1",()->usePowder=!usePowder);
+        text(g,330,255,"按住 Shift",DIM);
+        text(g,330,267,"查看材料",DIM);
+    }
+
+    private static int clientPowderCount(){
+        var mc=Minecraft.getInstance();
+        if(mc.player==null)return 0;
+        int n=0;var item=com.morrow.glorymod.registry.ModItems.POLISH_POWDER.get();
+        for(var s:mc.player.getInventory().items)if(!s.isEmpty()&&s.is(item))n+=s.getCount();
+        for(var s:mc.player.getInventory().offhand)if(!s.isEmpty()&&s.is(item))n+=s.getCount();
+        return n;
     }
 
     private void playPolish(int spot,int tool){
@@ -874,9 +903,6 @@ public final class CraftScreen extends Screen {
         if(!previewLoaded||preview==null){preview=ClientWorkbenchUI.craftPartPreview(v.part());previewLoaded=true;}
         text(g,12,28,"方向："+PolishState.DIR_NAMES[Math.max(0,Math.min(3,t.point))],GOLD);
         int ly=44;
-        if(t.polishMode==0){
-            text(g,12,ly,"失误 "+t.errors,t.errors>0?DANGER:WHITE);ly+=16;
-        }
         String phaseTxt=switch(t.polishPhase){
             case 0->"修理瑕疵 "+t.next+"/"+t.pKind.length;
             case 1->"上油";
@@ -895,7 +921,7 @@ public final class CraftScreen extends Screen {
         }
         if(!finished)text(g,12,232,"右键拖动旋转 · 滚轮缩放",DIM);
 
-        pvX=x+162;pvY=y+34;pvSize=142;
+        pvX=x+162;pvY=y+38;pvSize=150;
         g.fill(pvX-1,pvY-1,pvX+pvSize+1,pvY+pvSize+1,LINE);
         g.fill(pvX,pvY,pvX+pvSize,pvY+pvSize,0xFFD6CBB3);
         renderPreview(g);

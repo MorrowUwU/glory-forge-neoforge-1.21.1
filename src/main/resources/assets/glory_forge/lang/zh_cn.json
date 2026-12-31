@@ -179,5 +179,6 @@
   "weapon_name.grade.fine": "良工",
   "weapon_name.grade.good": "精锻",
   "weapon_name.grade.normal": "凡铸",
-  "weapon_name.form_suffix": "·%s形"
+  "weapon_name.form_suffix": "·%s形",
+  "item.glory_forge.polish_powder": "抛光粉"
 }

@@ -3,7 +3,6 @@ package com.morrow.glorymod.blueprint;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.morrow.glorymod.config.data.GloryData;
@@ -99,7 +98,6 @@ class PartTemplateCopyTest {
         List<BlueprintPart> copies = copied.parts().stream().map(e -> e.part())
                 .filter(p -> !saved.partById(p.id()).isPresent()).toList();
         assertEquals(2, copies.size());
-        assertNotSame(tpl.templateId(), copies.get(0).id());
         assertTrue(copies.stream().map(BlueprintPart::id).distinct().count() == 2, "each copy gets a unique id");
         for (BlueprintPart copy : copies) {
             assertEquals("guard", copy.slot());

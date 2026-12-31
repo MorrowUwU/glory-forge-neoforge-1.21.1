@@ -41,17 +41,17 @@ public final class TrialChecks {
             pms+=120;check(p.acceptPolish(com.morrow.glorymod.polish.PolishTools.OIL,-2,pms,r));
             pms+=120;check(p.acceptPolish(com.morrow.glorymod.polish.PolishTools.CLOTH,-1,pms,r));
             pms+=120;check(p.acceptPolish(com.morrow.glorymod.polish.PolishTools.CLOTH,-3,pms,r));
-            check(p.done && p.quality(r)==r.caps[d] && !p.acceptPolish(com.morrow.glorymod.polish.PolishTools.COARSE,0,pms+200,r));
+            check(p.done && p.quality(r)>=r.polishQualityMin && p.quality(r)<=1f && !p.acceptPolish(com.morrow.glorymod.polish.PolishTools.COARSE,0,pms+200,r));
         }
         Trial slow=trial("polish",2,3,r);
         slow.initPolish(0,new int[]{com.morrow.glorymod.polish.Blemishes.OXIDE});
         check(slow.acceptPolish(com.morrow.glorymod.polish.PolishTools.PLANISH,0,200,r));
-        check(slow.acceptPolish(com.morrow.glorymod.polish.PolishTools.OIL,-1,400,r) && slow.errors==2 && slow.polishPhase==0);
+        check(slow.acceptPolish(com.morrow.glorymod.polish.PolishTools.OIL,-1,400,r) && slow.errors==0 && slow.polishPhase==0);
         int sms=600;
         for(int tool:com.morrow.glorymod.polish.PolishTools.requiredSteps(com.morrow.glorymod.polish.Blemishes.OXIDE)){check(slow.acceptPolish(tool,0,sms,r));sms+=120;}
         check(slow.acceptPolish(com.morrow.glorymod.polish.PolishTools.OIL,-2,sms,r));sms+=120;
         check(slow.acceptPolish(com.morrow.glorymod.polish.PolishTools.CLOTH,-3,sms,r));sms+=120;
-        check(slow.done && slow.quality(r)<1&&slow.quality(r)>.7f);
+        check(slow.done && slow.quality(r)>=r.polishQualityMin && slow.quality(r)<=1f);
         Trial wrong=trial("rune",2,12,r);move(wrong,0,r);check(wrong.errors==1&&wrong.position==0);
         System.out.println("通过：三档各 256 个种子，主路与捷径、十锤、打磨工序/上油/擦亮顺序、封顶、重复提交和奖惩。");
     }
