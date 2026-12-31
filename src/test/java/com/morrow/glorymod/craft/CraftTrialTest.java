@@ -78,6 +78,15 @@ class CraftTrialTest {
                 assertEquals(7 + d, a.cols, "board size follows difficulty");
                 assertEquals(3 + d, a.rows, "eye count follows difficulty");
                 assertTrue(a.par >= a.rows + 2, "par leaves room for every eye");
+                assertTrue(a.par <= Math.round(2.6f * a.cols) + 8, "par stays near target length: " + a.par);
+                int walls = 0, eyes = 0;
+                for (int cell : a.grid) {
+                    if (cell == 0) walls++;
+                    else if (cell >= 4) eyes++;
+                }
+                assertEquals(Math.round(a.cols * a.cols * (r.runeObstacleBase + r.runeObstacleStep * d)), walls,
+                        "obstacle cells are actually placed off the witness path");
+                assertEquals(3 + d, eyes, "every eye is placed once");
 
                 solve(a, r);
                 check(a.quality(r) == r.caps[d], "clean carve run reaches difficulty cap");

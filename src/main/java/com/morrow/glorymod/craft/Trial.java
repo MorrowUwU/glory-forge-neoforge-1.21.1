@@ -57,22 +57,39 @@ public final class Trial {
     private static final int[] DX={0,1,0,-1}, DY={-1,0,1,0};
     private static final int CARVE_ATTEMPTS=8, CARVE_BUDGET=60000;
 
-    /** 生成一张「起笔 → 按序点全符眼 → 收笔」必然有解的刻盘：先找一条见证路径，再在路线之外摆障格。 */
+        /**
+     * 生成一张「起笔 → 按序点全符眼 → 收笔」必然有解的刻盘：
+     * 1) 两端各取一条边界上的起终点；2) 用定长 DFS 找一条长度约 2.6n 的简单路径（先保证能走通，步数可控）；
+     * 3) 符眼按路径顺序均匀地摆在路径上；4) 障格只摆在路径之外的格子里。路径始终保留，所以一定有解。
+     */
     private void carve(Rules rules){
         int n=7+Math.clamp(difficulty,0,2);
         int eyes=3+Math.clamp(difficulty,0,2);
         int obstacles=(int)Math.round(n*n*(rules.runeObstacleBase+rules.runeObstacleStep*Math.clamp(difficulty,0,2)));
         Random rnd=new Random(seed^0x9E3779B97F4A7C15L);
-        for(int attempt=0;attempt<CARVE_ATTEMPTS;attempt++){
-            int[] ends=pickEnds(n,rnd);
-            int start=ends[0], goalCell=ends[1];
-            int[] eyeCells=pickEyes(n,start,goalCell,eyes,rnd);
-            int[] path=witness(n,start,goalCell,eyeCells,rnd);
-            if(path==null)continue;
-            buildBoard(n,start,goalCell,eyeCells,path,obstacles,rnd);
-            return;
+        int[] ends=pickEnds(n,rnd);
+        int[] path=null;
+        int lb=Math.abs(ends[0]%n-ends[1]%n)+Math.abs(ends[0]/n-ends[1]/n);
+        for(int attempt=0;attempt<CARVE_ATTEMPTS && path==null;attempt++){
+            if(attempt>0)ends=pickEnds(n,rnd);
+            int steps=Math.round(2.6f*n)+(attempt&1);
+            if(((steps-lb)&1)!=0)steps++;
+            steps=Math.max(lb,Math.min(n*n-1,steps));
+            path=findPath(n,ends[0],ends[1],steps,rnd,CARVE_BUDGET);
         }
-        carveFallback(n,eyes);
+        if(path==null){ // 兜底：最短路必然存在且一定可走通
+            ends=pickEnds(n,rnd);
+            path=shortestPath(n,ends[0],ends[1]);
+        }
+        int steps=path.length-1;
+        int[] eyeCells=new int[eyes];
+        int prev=0;
+        for(int k=0;k<eyes;k++){
+            int idx=Math.round((k+1)*(float)steps/(eyes+1));
+            idx=Math.max(prev+1,Math.min(steps-1-(eyes-1-k),idx));
+            eyeCells[k]=path[idx]; prev=idx;
+        }
+        buildBoard(n,ends[0],ends[1],eyeCells,path,obstacles,rnd);
     }
 
     /** 起终点取在两条相对边界上，曼哈顿距离不少于边长。 */
@@ -88,77 +105,57 @@ public final class Trial {
         return switch(side){case 0->k;case 1->(n-1)*n+k;case 2->k*n;default->k*n+n-1;};
     }
 
-    /** 符眼用最远点采样：每个新符眼取离「起点、终点、已有符眼」最近距离最大的空格（同距随机打破）。 */
-    private static int[] pickEyes(int n,int start,int goal,int eyes,Random rnd){
-        int[] pts=new int[eyes+2]; int count=2; pts[0]=start; pts[1]=goal;
-        int[] out=new int[eyes];
-        for(int i=0;i<eyes;i++){
-            int best=-1,bestD=-1,ties=0;
-            for(int c=0;c<n*n;c++){
-                if(contains(pts,count,c))continue;
-                int d=minDist(n,c,pts,count);
-                if(d>bestD){bestD=d;best=c;ties=1;}
-                else if(d==bestD && rnd.nextInt(++ties)==0)best=c;
-            }
-            out[i]=best; pts[count++]=best;
-        }
-        return out;
+    /** 定长简单路径：恰好走 steps 步从 start 到 goal；剪枝 = 已走步数 + 曼哈顿距离(当前, 终点) > steps。 */
+    private static int[] findPath(int n,int start,int goal,int steps,Random rnd,int budget){
+        boolean[] used=new boolean[n*n];
+        int[] path=new int[steps+1];
+        used[start]=true; path[0]=start;
+        int[] left={budget};
+        int len=dfsPath(n,start,goal,steps,0,used,path,left,rnd);
+        return len<0?null:path;
     }
-    private static boolean contains(int[] a,int len,int v){for(int i=0;i<len;i++)if(a[i]==v)return true;return false;}
-    private static int minDist(int n,int cell,int[] pts,int count){
-        int best=Integer.MAX_VALUE;
-        for(int i=0;i<count;i++)best=Math.min(best,Math.abs(cell%n-pts[i]%n)+Math.abs(cell/n-pts[i]/n));
-        return best;
-    }
-
-    /** 见证路径：简单路径 DFS，必须按顺序经过符眼、点全后才能进终点；Warnsdorff 排序 + 预算上限。 */
-    private static int[] witness(int n,int start,int goal,int[] eyes,Random rnd){
-        int total=n*n;
-        boolean[] used=new boolean[total];
-        int[] stack=new int[total];
-        used[start]=true; stack[0]=start;
-        int[] budget={CARVE_BUDGET};
-        int len=dfs(n,start,goal,eyes,used,stack,1,0,budget,rnd);
-        return len<0?null:Arrays.copyOf(stack,len);
-    }
-    /** 返回找到的路径长度（含起点）；失败返回 -1。stack[0..len-1] 为路径。 */
-    private static int dfs(int n,int cur,int goal,int[] eyes,boolean[] used,int[] stack,int len,int nextEye,int[] budget,Random rnd){
-        if(--budget[0]<=0)return -1;
-        if(cur==goal)return nextEye==eyes.length?len:-1;
+    private static int dfsPath(int n,int cur,int goal,int steps,int d,boolean[] used,int[] path,int[] left,Random rnd){
+        if(--left[0]<=0)return -1;
+        if(d==steps)return cur==goal?d:-1;
         int c=cur%n, r=cur/n;
-        int[] cand=new int[4]; int[] deg=new int[4]; int cnt=0;
-        for(int d=0;d<4;d++){
-            int nc=c+DX[d], nr=r+DY[d];
+        if(d+Math.abs(c-goal%n)+Math.abs(r-goal/n)>steps)return -1;
+        int[] cand=new int[4]; int cnt=0;
+        for(int k=0;k<4;k++){
+            int nc=c+DX[k], nr=r+DY[k];
             if(nc<0||nr<0||nc>=n||nr>=n)continue;
             int nb=nr*n+nc;
             if(used[nb])continue;
-            if(nb==goal && nextEye<eyes.length)continue;
-            int eye=-1;
-            for(int k=0;k<eyes.length;k++)if(eyes[k]==nb){eye=k;break;}
-            if(eye>=0 && eye!=nextEye)continue;
-            cand[cnt]=nb; deg[cnt]=freeDegree(n,nb,used); cnt++;
+            if(nb==goal && d+1<steps)continue;
+            cand[cnt++]=nb;
         }
-        for(int i=cnt-1;i>0;i--){int j=rnd.nextInt(i+1);int t=cand[i];cand[i]=cand[j];cand[j]=t;int u=deg[i];deg[i]=deg[j];deg[j]=u;}
-        for(int i=1;i<cnt;i++){int kc=cand[i],kd=deg[i],j=i-1;while(j>=0&&deg[j]>kd){cand[j+1]=cand[j];deg[j+1]=deg[j];j--;}cand[j+1]=kc;deg[j+1]=kd;}
+        for(int i=cnt-1;i>0;i--){int j=rnd.nextInt(i+1);int t=cand[i];cand[i]=cand[j];cand[j]=t;}
         for(int i=0;i<cnt;i++){
-            int nb=cand[i];
-            int nEye=nextEye;
-            if(nEye<eyes.length && eyes[nEye]==nb)nEye++;
-            used[nb]=true; stack[len]=nb;
-            int res=dfs(n,nb,goal,eyes,used,stack,len+1,nEye,budget,rnd);
+            int nb=cand[i]; used[nb]=true; path[d+1]=nb;
+            int res=dfsPath(n,nb,goal,steps,d+1,used,path,left,rnd);
             if(res>=0)return res;
             used[nb]=false;
         }
         return -1;
     }
-    private static int freeDegree(int n,int cell,boolean[] used){
-        int c=cell%n, r=cell/n, d=0;
-        for(int k=0;k<4;k++){
-            int nc=c+DX[k], nr=r+DY[k];
-            if(nc<0||nr<0||nc>=n||nr>=n)continue;
-            if(!used[nr*n+nc])d++;
+
+    /** 兜底最短路（BFS），只在定长搜索全部失败时使用。 */
+    private static int[] shortestPath(int n,int start,int goal){
+        int total=n*n; int[] prev=new int[total]; Arrays.fill(prev,-1); prev[start]=start;
+        ArrayDeque<Integer> q=new ArrayDeque<>(); q.add(start);
+        while(!q.isEmpty()){
+            int cur=q.poll(); if(cur==goal)break;
+            int c=cur%n, r=cur/n;
+            for(int k=0;k<4;k++){
+                int nc=c+DX[k], nr=r+DY[k];
+                if(nc<0||nr<0||nc>=n||nr>=n)continue;
+                int nb=nr*n+nc; if(prev[nb]!=-1)continue;
+                prev[nb]=cur; q.add(nb);
+            }
         }
-        return d;
+        int len=1; for(int cur=goal;cur!=start;cur=prev[cur])len++;
+        int[] path=new int[len]; int cur=goal;
+        for(int i=len-1;i>=0;i--){path[i]=cur;cur=prev[cur];}
+        return path;
     }
 
     private void buildBoard(int n,int start,int goalCell,int[] eyeCells,int[] path,int obstacles,Random rnd){
@@ -178,17 +175,7 @@ public final class Trial {
         next=0; errors=0; steps=0; time=0; done=false;
     }
 
-    /** 兜底：蛇形路线覆盖全盘（不摆障格），保证任何种子都能开局（实际几乎不触发）。 */
-    private void carveFallback(int n,int eyes){
-        int total=n*n;
-        int[] snake=new int[total]; int idx=0;
-        for(int r=0;r<n;r++)for(int k=0;k<n;k++)snake[idx++]=r*n+((r%2==0)?k:n-1-k);
-        int[] eyeCells=new int[eyes];
-        for(int k=0;k<eyes;k++)eyeCells[k]=snake[(k+1)*total/(eyes+1)];
-        buildBoard(n,snake[0],snake[total-1],eyeCells,snake,0,new Random(0));
-    }
-
-    private boolean seen(int cell){for(int i=0;i<trailLen;i++)if(trail[i]==cell)return true;return false;}
+private boolean seen(int cell){for(int i=0;i<trailLen;i++)if(trail[i]==cell)return true;return false;}
 
     /** 初始化打磨交互：mode 0=首次清理永久瑕疵（免费），1=提升打磨（消耗打磨度）。kinds 为本局光点类型（与客户端光点顺序一致）。 */
     public void initPolish(int mode,int[] kinds){

@@ -29,25 +29,26 @@ q     = clamp(raw, floor, caps[difficulty])   // 现有 .25 / .70/.90/1.00
 
 - 尺寸：`n = 7+clamp(difficulty,0,2)`（7/8/9）；符眼数 `rows = 3+difficulty`（3/4/5）；障格数 `round(n² × (0.15+0.065×难度))`（约 7/14/23）。
 - 起点/终点取两条相对边界上的格，曼哈顿距离 ≥ n。
-- 符眼用**最远点采样**：依次选取离起点、终点、已有符眼最近距离最大的空格（同距随机打破），使符眼分散。
-- **见证路径**：带 visited 的随机 DFS，约束为只能按顺序进入符眼、点全后才能进终点；邻居乱序后按 Warnsdorff 未访问度升序，预算 60000 次扩展。路径长度−1 即 `par`（标准步数）。
-- **障格**只在见证路径之外的格子随机摆放 → 见证路径始终可走，**一定有解**；8 次尝试失败则用蛇形路线兜底（不摆障格）。
+- **见证路径（定长）**：简单路径 DFS，目标步数 `round(2.6×n)`（并按终点曼哈顿距离对齐奇偶，7×7 约 17~19 步、9×9 约 22~23 步）；剪枝条件 `已走 + 曼哈顿(当前,终点) > 目标步数`，邻居随机顺序，单次预算 20000 次扩展，最多 8 次重选起终点。**先定路径长度，再把符眼摆在路径上**——这样 par 可控、路径只占约 1/3 格子，障格才有地方可摆。
+- **符眼**：沿见证路径按 `idx = round((k+1)×步数/(符眼数+1))` 均匀取点（保证递增且不重合）。
+- **障格**只在见证路径之外的格子随机摆放 → 见证路径始终可走，**一定有解**；定长搜索全部失败则回退 BFS 最短路（同样在路径外摆障格）。
 - 结果写入：`cols`、`rows`、`par`、`goal`、`position=起点`、`trail=[起点]`、`trailLen=1`；`solution` 保存见证路径（transient，仅测试/检查用，不随网络下发）。
 
 ## 4. 界面（`CraftScreen` 的 rune 试炼）
 
-- 棋盘最大 126px：`cs = min(15, 126/n)`，居中显示；走道 `CELL`，已刻路径 `CELL_HOVER`；起点金色实心点、终点金色双圈；符眼菱形（金色待刻 / 绿色已点亮）；当前格白框。
-- 顶部：`方向键/WASD · 按序过符眼再收笔 · 刻歪 X`；底部：`符眼 k/E · 步数 s / 标准 par · feedback`。
+- 棋盘最大 126px：`cs = min(15, 126/n)`，带铜色外框；走道 `CELL`，已刻路径 `CELL_HOVER`；**障格画成深色实心块**（`INPUT` + 暗红上/左边），棋盘是完整 n×n 而不是缺格；起点金色实心点、终点金色双圈；当前格白框。
+- **符眼按顺序编号**：格面填色 + 3×5 像素数字 1..N；`OK` 绿=已点亮，`GOLD` 金=下一个（外加白框强调），`BTN_LINE` 铜=未轮到。
+- 顶部：`方向键/WASD · 按 1→N 顺序过符眼再收笔 · 刻歪 X`；底部：`符眼 k/E · 步数 s / 标准 par · feedback`。
 - 按住方向键/WASD 每 70ms 自动走一格（`tick()` + `InputConstants.isKeyDown`）；单击仍由 `keyPressed` 立即响应。
 
 ## 5. 涉及文件
 
-- `craft/Trial.java`：新增 `cols/par/goal/trail/trailLen/solution`；`maze()` → `carve(Rules)` + `pickEnds/pickEyes/witness/dfs/buildBoard/carveFallback`；重写 `accept` 的 `rune` 分支与 `quality` 的 `rune` 分支。
+- `craft/Trial.java`：新增 `cols/par/goal/trail/trailLen/solution`；`maze()` → `carve(Rules)` + `pickEnds/findPath/dfsPath/shortestPath/buildBoard`；重写 `accept` 的 `rune` 分支与 `quality` 的 `rune` 分支。
 - `craft/Rules.java`：新增 `runeSlack=.15f`、`runeObstacleBase=.15f`、`runeObstacleStep=.065f`，校验条件同步。
-- `client/ui/CraftScreen.java`：rune 试炼绘制重写、`tick()` 按住连走、`heldDir()`。
+- `client/ui/CraftScreen.java`：rune 试炼绘制（含障格实心块、符眼编号/下一个高亮、`runeDigit` 像素数字）、`tick()` 按住连走、`heldDir()`。
 - `craft/TrialChecks.java`：改为沿 `solution` 步行验证三档各 256 个种子。
-- `CraftTrialTest`：见证路径全解与难度上限、撞墙、回刀、旧痕不可再入、符眼顺序与终点守卫、步数容差与刻歪扣分。
+- `CraftTrialTest`：见证路径全解与难度上限、par 上界与障格数量、撞墙、回刀、旧痕不可再入、符眼顺序与终点守卫、步数容差与刻歪扣分。
 
 ## 6. 验证
 
-`gradlew test`：56 个测试类、336 项全部通过（2026-12-31）。
+`gradlew test`：59 个测试类、348 项全部通过（2026-12-31，合并团队 `442df17` 后）。
