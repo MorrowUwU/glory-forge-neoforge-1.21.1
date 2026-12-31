@@ -1,0 +1,25 @@
+{
+  "displayName": "Standard Crossbow Body",
+  "slot": "crossbow_body",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    288,
+    432,
+    576
+  ],
+  "defaultCubeSize": [
+    0.34,
+    0.1,
+    0.14
+  ],
+  "ports": [
+    "top",
+    "bottom"
+  ],
+  "allowedMaterialTags": [
+    "metal",
+    "wood"
+  ],
+  "attributeBonuses": {},
+  "weightMultiplier": 1.0
+}

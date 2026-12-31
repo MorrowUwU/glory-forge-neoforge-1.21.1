@@ -1,0 +1,26 @@
+{
+  "displayName": "Wrapped Grip",
+  "slot": "grip",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    288,
+    432
+  ],
+  "defaultCubeSize": [
+    0.1,
+    0.32,
+    0.1
+  ],
+  "ports": [
+    "top",
+    "bottom"
+  ],
+  "allowedMaterialTags": [
+    "metal",
+    "wood"
+  ],
+  "attributeBonuses": {
+    "attackSpeed": 0.2
+  },
+  "weightMultiplier": 0.85
+}

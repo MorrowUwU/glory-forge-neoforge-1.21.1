@@ -1,0 +1,34 @@
+{
+  "displayName": "Axe",
+  "slots": [
+    "axe_head",
+    "handle",
+    "grip"
+  ],
+  "attributeBonuses": {
+    "attack": 6.0,
+    "attackSpeed": -3.2
+  },
+  "abilities": [
+    "axe_dig",
+    "axe_strip",
+    "axe_scrape",
+    "axe_wax_off"
+  ],
+  "tool": {
+    "miningSpeed": 1.8,
+    "damagePerBlock": 2,
+    "level": "stone"
+  },
+  "canFellTree": true,
+  "durabilityMultiplier": 1.0,
+  "mechanics": {
+    "behavior": "axe",
+    "mineTag": "minecraft:mineable/axe",
+    "chainMine": false,
+    "useAnim": ""
+  },
+  "coreSlots": [
+    "axe_head"
+  ]
+}

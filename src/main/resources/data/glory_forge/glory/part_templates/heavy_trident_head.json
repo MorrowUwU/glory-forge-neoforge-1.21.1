@@ -1,0 +1,27 @@
+{
+  "displayName": "Heavy Trident Head",
+  "slot": "trident_head",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    432,
+    576,
+    288
+  ],
+  "defaultCubeSize": [
+    0.28,
+    0.42,
+    0.08
+  ],
+  "ports": [
+    "base",
+    "tip"
+  ],
+  "allowedMaterialTags": [
+    "metal"
+  ],
+  "attributeBonuses": {
+    "attack": 1.0,
+    "attackSpeed": -0.2
+  },
+  "weightMultiplier": 1.2
+}

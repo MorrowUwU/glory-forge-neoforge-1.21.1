@@ -1,0 +1,288 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "glory_forge:block/bench_oak",
+    "plan": "glory_forge:block/bench_plan",
+    "dark": "minecraft:block/stripped_dark_oak_log",
+    "rivet": "minecraft:block/iron_block",
+    "brass": "minecraft:block/gold_block"
+  },
+  "elements": [
+    {
+      "name": "nib",
+      "from": [
+        7.75,
+        8,
+        7.75
+      ],
+      "to": [
+        8.25,
+        9,
+        8.25
+      ],
+      "faces": {
+        "north": {
+          "texture": "#rivet",
+          "uv": [
+            7,
+            7,
+            7.5,
+            8
+          ]
+        },
+        "south": {
+          "texture": "#rivet",
+          "uv": [
+            7,
+            7,
+            7.5,
+            8
+          ]
+        },
+        "east": {
+          "texture": "#rivet",
+          "uv": [
+            7,
+            7,
+            7.5,
+            8
+          ]
+        },
+        "west": {
+          "texture": "#rivet",
+          "uv": [
+            7,
+            7,
+            7.5,
+            8
+          ]
+        },
+        "up": {
+          "texture": "#rivet",
+          "uv": [
+            7,
+            7,
+            7.5,
+            7.5
+          ]
+        },
+        "down": {
+          "texture": "#rivet",
+          "uv": [
+            7,
+            7,
+            7.5,
+            7.5
+          ]
+        }
+      }
+    },
+    {
+      "name": "ferrule",
+      "from": [
+        7.5,
+        9,
+        7.5
+      ],
+      "to": [
+        8.5,
+        10,
+        8.5
+      ],
+      "faces": {
+        "north": {
+          "texture": "#brass",
+          "uv": [
+            7,
+            7,
+            8.0,
+            8
+          ]
+        },
+        "south": {
+          "texture": "#brass",
+          "uv": [
+            7,
+            7,
+            8.0,
+            8
+          ]
+        },
+        "east": {
+          "texture": "#brass",
+          "uv": [
+            7,
+            7,
+            8.0,
+            8
+          ]
+        },
+        "west": {
+          "texture": "#brass",
+          "uv": [
+            7,
+            7,
+            8.0,
+            8
+          ]
+        },
+        "up": {
+          "texture": "#brass",
+          "uv": [
+            7,
+            7,
+            8.0,
+            8.0
+          ]
+        },
+        "down": {
+          "texture": "#brass",
+          "uv": [
+            7,
+            7,
+            8.0,
+            8.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "pen",
+      "from": [
+        7.5,
+        10,
+        7.5
+      ],
+      "to": [
+        8.5,
+        15,
+        8.5
+      ],
+      "faces": {
+        "north": {
+          "texture": "#dark",
+          "uv": [
+            7,
+            5,
+            8.0,
+            10
+          ]
+        },
+        "south": {
+          "texture": "#dark",
+          "uv": [
+            7,
+            5,
+            8.0,
+            10
+          ]
+        },
+        "east": {
+          "texture": "#dark",
+          "uv": [
+            7,
+            5,
+            8.0,
+            10
+          ]
+        },
+        "west": {
+          "texture": "#dark",
+          "uv": [
+            7,
+            5,
+            8.0,
+            10
+          ]
+        },
+        "up": {
+          "texture": "#dark",
+          "uv": [
+            7,
+            7,
+            8.0,
+            8.0
+          ]
+        },
+        "down": {
+          "texture": "#dark",
+          "uv": [
+            7,
+            7,
+            8.0,
+            8.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "cap",
+      "from": [
+        7.5,
+        15,
+        7.5
+      ],
+      "to": [
+        8.5,
+        16,
+        8.5
+      ],
+      "faces": {
+        "north": {
+          "texture": "#plan",
+          "uv": [
+            7,
+            7,
+            8.0,
+            8
+          ]
+        },
+        "south": {
+          "texture": "#plan",
+          "uv": [
+            7,
+            7,
+            8.0,
+            8
+          ]
+        },
+        "east": {
+          "texture": "#plan",
+          "uv": [
+            7,
+            7,
+            8.0,
+            8
+          ]
+        },
+        "west": {
+          "texture": "#plan",
+          "uv": [
+            7,
+            7,
+            8.0,
+            8
+          ]
+        },
+        "up": {
+          "texture": "#plan",
+          "uv": [
+            7,
+            7,
+            8.0,
+            8.0
+          ]
+        },
+        "down": {
+          "texture": "#plan",
+          "uv": [
+            7,
+            7,
+            8.0,
+            8.0
+          ]
+        }
+      }
+    }
+  ]
+}

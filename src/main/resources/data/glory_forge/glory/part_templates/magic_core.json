@@ -1,0 +1,19 @@
+{
+  "displayName": "Magic Core",
+  "slot": "core",
+  "allowFloating": true,
+  "budgetOptionsMb": [
+    1000
+  ],
+  "defaultCubeSize": [
+    0.15,
+    0.15,
+    0.15
+  ],
+  "ports": [],
+  "allowedMaterialTags": [
+    "magic"
+  ],
+  "attributeBonuses": {},
+  "weightMultiplier": 1.0
+}

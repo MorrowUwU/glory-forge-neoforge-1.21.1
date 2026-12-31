@@ -1,0 +1,28 @@
+{
+  "displayName": "Heavy Bow Limb",
+  "slot": "bow_limb",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    432,
+    576,
+    288
+  ],
+  "defaultCubeSize": [
+    0.1,
+    0.82,
+    0.08
+  ],
+  "ports": [
+    "top",
+    "bottom"
+  ],
+  "allowedMaterialTags": [
+    "wood",
+    "metal"
+  ],
+  "attributeBonuses": {
+    "attack": 0.6,
+    "attackSpeed": -0.1
+  },
+  "weightMultiplier": 1.15
+}

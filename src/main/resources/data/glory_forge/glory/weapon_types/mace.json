@@ -1,0 +1,31 @@
+{
+  "displayName": "Mace",
+  "slots": [
+    "mace_head",
+    "mace_core",
+    "handle",
+    "grip"
+  ],
+  "attributeBonuses": {
+    "attack": 5.0,
+    "attackSpeed": -3.4
+  },
+  "abilities": [],
+  "tool": {
+    "miningSpeed": 1.0,
+    "damagePerBlock": 1,
+    "level": "stone"
+  },
+  "canFellTree": false,
+  "durabilityMultiplier": 1.2,
+  "mechanics": {
+    "behavior": "mace",
+    "mineTag": "",
+    "chainMine": false,
+    "useAnim": "none"
+  },
+  "coreSlots": [
+    "mace_head",
+    "mace_core"
+  ]
+}

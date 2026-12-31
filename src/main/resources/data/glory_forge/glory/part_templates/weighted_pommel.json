@@ -1,0 +1,26 @@
+{
+  "displayName": "Weighted Pommel",
+  "slot": "pommel",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    288,
+    144
+  ],
+  "defaultCubeSize": [
+    0.14,
+    0.16,
+    0.14
+  ],
+  "ports": [
+    "top",
+    "bottom"
+  ],
+  "allowedMaterialTags": [
+    "metal"
+  ],
+  "attributeBonuses": {
+    "attack": 0.4,
+    "attackSpeed": -0.2
+  },
+  "weightMultiplier": 1.4
+}

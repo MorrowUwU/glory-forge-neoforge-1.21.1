@@ -1,0 +1,24 @@
+{
+  "displayName": "Standard Hoe Head",
+  "slot": "hoe_head",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    288,
+    432,
+    576
+  ],
+  "defaultCubeSize": [
+    0.34,
+    0.12,
+    0.1
+  ],
+  "ports": [
+    "base",
+    "tip"
+  ],
+  "allowedMaterialTags": [
+    "metal"
+  ],
+  "attributeBonuses": {},
+  "weightMultiplier": 1.0
+}

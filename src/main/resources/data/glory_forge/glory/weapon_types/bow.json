@@ -1,0 +1,28 @@
+{
+  "displayName": "Bow",
+  "slots": [
+    "bow_limb",
+    "grip"
+  ],
+  "attributeBonuses": {
+    "attack": 1.0,
+    "attackSpeed": 0.0
+  },
+  "abilities": [],
+  "tool": {
+    "miningSpeed": 1.0,
+    "damagePerBlock": 1,
+    "level": "stone"
+  },
+  "canFellTree": false,
+  "durabilityMultiplier": 1.0,
+  "mechanics": {
+    "behavior": "bow",
+    "mineTag": "",
+    "chainMine": false,
+    "useAnim": "bow"
+  },
+  "coreSlots": [
+    "bow_limb"
+  ]
+}

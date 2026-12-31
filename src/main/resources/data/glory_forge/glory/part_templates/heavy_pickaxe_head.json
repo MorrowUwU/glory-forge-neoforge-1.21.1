@@ -1,0 +1,27 @@
+{
+  "displayName": "Heavy Pickaxe Head",
+  "slot": "pickaxe_head",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    432,
+    576,
+    288
+  ],
+  "defaultCubeSize": [
+    0.44,
+    0.16,
+    0.1
+  ],
+  "ports": [
+    "base",
+    "tip"
+  ],
+  "allowedMaterialTags": [
+    "metal"
+  ],
+  "attributeBonuses": {
+    "attack": 0.8,
+    "attackSpeed": -0.2
+  },
+  "weightMultiplier": 1.2
+}

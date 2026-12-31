@@ -1,0 +1,31 @@
+{
+  "displayName": "Pickaxe",
+  "slots": [
+    "pickaxe_head",
+    "handle",
+    "grip"
+  ],
+  "attributeBonuses": {
+    "attack": 1.0,
+    "attackSpeed": -2.8
+  },
+  "abilities": [
+    "pickaxe_dig"
+  ],
+  "tool": {
+    "miningSpeed": 4.0,
+    "damagePerBlock": 1,
+    "level": "stone"
+  },
+  "canFellTree": false,
+  "durabilityMultiplier": 1.0,
+  "mechanics": {
+    "behavior": "pickaxe",
+    "mineTag": "minecraft:mineable/pickaxe",
+    "chainMine": true,
+    "useAnim": ""
+  },
+  "coreSlots": [
+    "pickaxe_head"
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "displayName": "Shovel",
+  "slots": [
+    "shovel_head",
+    "handle",
+    "grip"
+  ],
+  "attributeBonuses": {
+    "attack": 1.5,
+    "attackSpeed": -3.0
+  },
+  "abilities": [
+    "shovel_dig",
+    "shovel_flatten",
+    "shovel_douse"
+  ],
+  "tool": {
+    "miningSpeed": 4.0,
+    "damagePerBlock": 1,
+    "level": "stone"
+  },
+  "canFellTree": false,
+  "durabilityMultiplier": 1.0,
+  "mechanics": {
+    "behavior": "shovel",
+    "mineTag": "minecraft:mineable/shovel",
+    "chainMine": true,
+    "useAnim": ""
+  },
+  "coreSlots": [
+    "shovel_head"
+  ]
+}

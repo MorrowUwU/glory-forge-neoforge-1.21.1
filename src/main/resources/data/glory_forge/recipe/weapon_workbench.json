@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": ["IAI", "WFW", "W W"],
+  "key": {
+    "I": {"item": "minecraft:iron_ingot"},
+    "A": {"item": "minecraft:anvil"},
+    "F": {"item": "minecraft:blast_furnace"},
+    "W": {"tag": "minecraft:planks"}
+  },
+  "result": {"id": "glory_forge:weapon_workbench", "count": 1}
+}

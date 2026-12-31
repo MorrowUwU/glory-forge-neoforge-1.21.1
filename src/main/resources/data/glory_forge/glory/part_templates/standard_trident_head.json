@@ -1,0 +1,24 @@
+{
+  "displayName": "Standard Trident Head",
+  "slot": "trident_head",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    288,
+    432,
+    576
+  ],
+  "defaultCubeSize": [
+    0.28,
+    0.42,
+    0.08
+  ],
+  "ports": [
+    "base",
+    "tip"
+  ],
+  "allowedMaterialTags": [
+    "metal"
+  ],
+  "attributeBonuses": {},
+  "weightMultiplier": 1.0
+}

@@ -1,0 +1,23 @@
+{
+  "displayName": "Mace Core",
+  "slot": "mace_core",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    144
+  ],
+  "defaultCubeSize": [
+    0.2,
+    0.2,
+    0.2
+  ],
+  "ports": [
+    "top",
+    "bottom"
+  ],
+  "allowedMaterials": [
+    "glory_forge:heavy_core"
+  ],
+  "allowedMaterialTags": [],
+  "attributeBonuses": {},
+  "weightMultiplier": 1.0
+}

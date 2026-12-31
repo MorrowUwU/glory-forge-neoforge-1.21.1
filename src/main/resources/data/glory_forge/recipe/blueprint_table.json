@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": ["FPB", "ICI", "W W"],
+  "key": {
+    "F": {"item": "minecraft:feather"},
+    "P": {"item": "minecraft:paper"},
+    "B": {"item": "minecraft:blue_dye"},
+    "I": {"item": "minecraft:iron_ingot"},
+    "C": {"item": "minecraft:crafting_table"},
+    "W": {"tag": "minecraft:planks"}
+  },
+  "result": {"id": "glory_forge:blueprint_table", "count": 1}
+}

@@ -1,0 +1,26 @@
+package com.morrow.glorymod.blueprint;
+
+/** 蓝图相关错误码（网络层 ValidationErrorPayload 也会复用）。 */
+public enum BlueprintError {
+    INVALID_ZIP,
+    UNEXPECTED_ENTRY,
+    PATH_TRAVERSAL,
+    SIZE_LIMIT,
+    TOO_MANY_ENTRIES,
+    MISSING_MANIFEST,
+    INVALID_JSON,
+    INVALID_MANIFEST,
+    UNSUPPORTED_VERSION,
+    INVALID_PART,
+    INVALID_MESH,
+    INVALID_ANIMATION,
+    INVALID_ANIMATION_MARKER,
+    DUPLICATE_PART_ID,
+    MISSING_REF,
+    REQUIRED_SLOT_MISSING,
+    INVALID_FILL,
+    BUDGET_EXCEEDED,
+    INVALID_TRANSFORM,
+    INVALID_LINK,
+    INVALID_FORM
+}

@@ -1,0 +1,45 @@
+{
+  "displayName": "下界合金",
+  "volumes": {
+    "ingot": 144,
+    "block": 1296
+  },
+  "items": {
+    "ingot": "minecraft:netherite_ingot",
+    "block": "minecraft:netherite_block"
+  },
+  "attributes": {
+    "attack": 3.5,
+    "durability": 1050.0,
+    "weight": 1.5
+  },
+  "specialBonuses": [],
+  "allowFloating": false,
+  "texture": "minecraft:textures/block/netherite_block.png",
+  "tint": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "mining": {
+    "level": "netherite",
+    "speed": 9.0,
+    "range": 5
+  },
+  "attributeBasis": {
+    "basisMb": 288,
+    "values": {
+      "attack": 4.0,
+      "durability": 4062.0
+    }
+  },
+  "tags": [
+    "metal"
+  ],
+  "repairDurability": 500,
+  "integrityLoss": 0.02,
+  "hardness": 6,
+  "gemSlots": 3,
+  "density": 16.0
+}

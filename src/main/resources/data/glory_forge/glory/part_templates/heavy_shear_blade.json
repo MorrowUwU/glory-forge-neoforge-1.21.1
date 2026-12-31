@@ -1,0 +1,27 @@
+{
+  "displayName": "Heavy Shear Blade",
+  "slot": "shear_blade",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    432,
+    576,
+    288
+  ],
+  "defaultCubeSize": [
+    0.16,
+    0.36,
+    0.05
+  ],
+  "ports": [
+    "base",
+    "tip"
+  ],
+  "allowedMaterialTags": [
+    "metal"
+  ],
+  "attributeBonuses": {
+    "attack": 0.5,
+    "attackSpeed": -0.1
+  },
+  "weightMultiplier": 1.15
+}

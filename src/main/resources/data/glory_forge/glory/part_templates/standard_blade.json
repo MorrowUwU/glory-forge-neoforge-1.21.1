@@ -1,0 +1,24 @@
+{
+  "displayName": "Standard Blade",
+  "slot": "blade",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    288,
+    432,
+    576
+  ],
+  "defaultCubeSize": [
+    0.16,
+    0.9,
+    0.06
+  ],
+  "ports": [
+    "base",
+    "tip"
+  ],
+  "allowedMaterialTags": [
+    "metal"
+  ],
+  "attributeBonuses": {},
+  "weightMultiplier": 1.0
+}

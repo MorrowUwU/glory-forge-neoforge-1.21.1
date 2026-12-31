@@ -1,0 +1,25 @@
+{
+  "displayName": "Standard Bow Limb",
+  "slot": "bow_limb",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    288,
+    432,
+    576
+  ],
+  "defaultCubeSize": [
+    0.1,
+    0.82,
+    0.08
+  ],
+  "ports": [
+    "top",
+    "bottom"
+  ],
+  "allowedMaterialTags": [
+    "wood",
+    "metal"
+  ],
+  "attributeBonuses": {},
+  "weightMultiplier": 1.0
+}

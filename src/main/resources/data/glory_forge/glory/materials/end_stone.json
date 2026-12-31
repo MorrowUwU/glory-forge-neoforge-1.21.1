@@ -1,0 +1,43 @@
+{
+  "displayName": "末地石",
+  "volumes": {
+    "block": 1000
+  },
+  "items": {
+    "block": "minecraft:end_stone"
+  },
+  "attributes": {
+    "attack": 2.0,
+    "durability": 160.0,
+    "weight": 1.1
+  },
+  "specialBonuses": [],
+  "allowFloating": false,
+  "texture": "minecraft:textures/block/end_stone.png",
+  "tint": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "mining": {
+    "level": "stone",
+    "speed": 3.0,
+    "range": 3
+  },
+  "attributeBasis": {
+    "basisMb": 288,
+    "values": {
+      "attack": 2.0,
+      "durability": 320.0
+    }
+  },
+  "tags": [
+    "magic"
+  ],
+  "repairDurability": 130,
+  "integrityLoss": 0.04,
+  "hardness": 4,
+  "gemSlots": 2,
+  "density": 2.5
+}

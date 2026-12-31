@@ -1,0 +1,27 @@
+{
+  "displayName": "Heavy Axe Head",
+  "slot": "axe_head",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    432,
+    576,
+    288
+  ],
+  "defaultCubeSize": [
+    0.36,
+    0.58,
+    0.1
+  ],
+  "ports": [
+    "base",
+    "tip"
+  ],
+  "allowedMaterialTags": [
+    "metal"
+  ],
+  "attributeBonuses": {
+    "attack": 1.2,
+    "attackSpeed": -0.25
+  },
+  "weightMultiplier": 1.25
+}

@@ -1,0 +1,52 @@
+{
+  "displayName": "铁",
+  "volumes": {
+    "ingot": 144,
+    "block": 1296
+  },
+  "items": {
+    "ingot": "minecraft:iron_ingot",
+    "block": "minecraft:iron_block"
+  },
+  "attributes": {
+    "attack": 2.0,
+    "durability": 250.0,
+    "weight": 1.0
+  },
+  "specialBonuses": [
+    {
+      "id": "glory_forge:sturdy",
+      "attribute": "durability",
+      "value": 0.05,
+      "appliesFrom": "full"
+    }
+  ],
+  "allowFloating": false,
+  "texture": "minecraft:textures/block/iron_block.png",
+  "tint": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "mining": {
+    "level": "iron",
+    "speed": 6.0,
+    "range": 3
+  },
+  "attributeBasis": {
+    "basisMb": 288,
+    "values": {
+      "attack": 2.0,
+      "durability": 250.0
+    }
+  },
+  "tags": [
+    "metal"
+  ],
+  "repairDurability": 100,
+  "integrityLoss": 0.05,
+  "hardness": 3,
+  "gemSlots": 2,
+  "density": 7.87
+}

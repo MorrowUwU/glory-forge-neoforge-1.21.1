@@ -1,0 +1,27 @@
+{
+  "displayName": "Heavy Blade",
+  "slot": "blade",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    432,
+    576,
+    288
+  ],
+  "defaultCubeSize": [
+    0.24,
+    1.05,
+    0.1
+  ],
+  "ports": [
+    "base",
+    "tip"
+  ],
+  "allowedMaterialTags": [
+    "metal"
+  ],
+  "attributeBonuses": {
+    "attack": 1.0,
+    "attackSpeed": -0.2
+  },
+  "weightMultiplier": 1.25
+}

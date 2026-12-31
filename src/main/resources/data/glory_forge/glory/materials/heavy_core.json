@@ -1,0 +1,43 @@
+{
+  "displayName": "沉重核心",
+  "volumes": {
+    "item": 144
+  },
+  "items": {
+    "item": "minecraft:heavy_core"
+  },
+  "attributes": {
+    "attack": 1.5,
+    "durability": 320.0,
+    "weight": 1.7
+  },
+  "specialBonuses": [],
+  "allowFloating": false,
+  "texture": "minecraft:textures/item/heavy_core.png",
+  "tint": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "mining": {
+    "level": "",
+    "speed": 0.0,
+    "range": 1
+  },
+  "attributeBasis": {
+    "basisMb": 144,
+    "values": {
+      "attack": 1.5,
+      "durability": 320.0
+    }
+  },
+  "tags": [
+    "core"
+  ],
+  "repairDurability": 160,
+  "integrityLoss": 0.03,
+  "hardness": 5,
+  "gemSlots": 1,
+  "density": 12.0
+}

@@ -1,0 +1,398 @@
+package com.morrow.glorymod.client.render;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.mojang.blaze3d.platform.Lighting;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Axis;
+import com.morrow.glorymod.geometry.BakedPartMesh;
+import com.morrow.glorymod.geometry.MeshJson;
+import com.morrow.glorymod.geometry.PartMeshData;
+import com.morrow.glorymod.part.PartState;
+import com.morrow.glorymod.part.TransformData;
+import com.morrow.glorymod.registry.ModDataComponents;
+import com.morrow.glorymod.weapon.AssemblyProgress;
+import com.morrow.glorymod.weapon.ModularWeaponItem;
+import com.morrow.glorymod.weapon.WeaponForm;
+import com.morrow.glorymod.weapon.WeaponForms;
+import com.morrow.glorymod.weapon.WeaponMeshes;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.world.item.ItemDisplayContext;
+import net.minecraft.world.item.ItemStack;
+import org.joml.Matrix4f;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
+import software.bernie.geckolib.animatable.GeoItem;
+import software.bernie.geckolib.renderer.GeoItemRenderer;
+
+/**
+ * 蓝图多面体成品渲染器（继承 GeckoLib {@link GeoItemRenderer} 以满足 GeoItem 渲染管线要求）：
+ *
+ * <ul>
+ *   <li>物品携带 {@code WEAPON_MESHES} 与部件时按 {@link BakedPartMesh} 绘制，不再画静态 geo 立方体；</li>
+ *   <li>握持对齐：以 {@code handAnchorPartId} 部件变换的逆矩阵对齐到物品空间原点；GUI 内再做 AABB 居中与自适应缩放；</li>
+ *   <li>形态切换：检测 {@link WeaponForms#currentIndex()} 变化后做 450ms 平滑插值（位移/缩放 lerp、旋转 slerp）；</li>
+ *   <li>材质：按 {@code fills[].group} 从内嵌 {@link WeaponMeshes#materialLooks()} 绑定贴图与 tint，不依赖客户端数据包表。</li>
+ * </ul>
+ */
+public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> {
+
+    private static final long SWITCH_DURATION_MS = 450L;
+
+    private static final class CachedMesh {
+        final PartMeshData data;
+        final BakedPartMesh baked;
+
+        CachedMesh(PartMeshData data) {
+            this.data = data;
+            this.baked = BakedPartMesh.bake(data);
+        }
+    }
+
+    private static final class SwitchAnimState {
+        int lastIndex;
+        long startMillis;
+        Map<String, TransformData> lastComputed = Map.of();
+        Map<String, TransformData> fromMap = Map.of();
+
+        SwitchAnimState(int lastIndex) {
+            this.lastIndex = lastIndex;
+        }
+    }
+
+    private final Map<String, CachedMesh> meshCache = new LinkedHashMap<>(32, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, CachedMesh> eldest) {
+            return size() > 128;
+        }
+    };
+    private final Map<String, SwitchAnimState> switchStates = new HashMap<>();
+
+    public WeaponBlueprintRenderer() {
+        super(new WeaponGeoModel());
+    }
+
+    @Override
+    public void renderByItem(ItemStack stack, ItemDisplayContext transformType, PoseStack poseStack,
+                             MultiBufferSource bufferSource, int packedLight, int packedOverlay) {
+        // 物品栏/背包等 GUI 上下文：若成品带自定义 2D 图标，直接画平面图标（跳过 3D 网格烘焙/材质/动画渲染）
+        if (transformType == ItemDisplayContext.GUI) {
+            String icon = stack.get(ModDataComponents.WEAPON_ICON.get());
+            if (icon != null && !icon.isEmpty() && WeaponIconRenderer.renderGuiIcon(poseStack, bufferSource, icon)) {
+                return;
+            }
+        }
+        WeaponMeshes wm = stack.get(ModDataComponents.WEAPON_MESHES.get());
+        AssemblyProgress progress = stack.get(ModDataComponents.ASSEMBLY_PROGRESS.get());
+        if (wm == null || wm.meshes().isEmpty() || progress == null || progress.parts().isEmpty()) {
+            // 旧式/非蓝图部件武器：沿用 GeckoLib 单立方体模型与 triggerAnim 动画
+            super.renderByItem(stack, transformType, poseStack, bufferSource, packedLight, packedOverlay);
+            return;
+        }
+
+        this.animatable = (ModularWeaponItem) stack.getItem();
+        this.currentItemStack = stack;
+        this.renderPerspective = transformType;
+        boolean isGui = transformType == ItemDisplayContext.GUI;
+
+        List<PartState> parts = progress.parts();
+        WeaponForms forms = stack.get(ModDataComponents.WEAPON_FORMS.get());
+        // 原始基础姿态表：来自 WEAPON_FORMS.forms[0]（切换提交改写 ASSEMBLY_PROGRESS.parts 时也不会变化），
+        // 保证 uniformScale / 基础锚点在任何形态、任何提交时刻都恒定。
+        Map<String, TransformData> baseMap = forms != null ? forms.basePartTransforms(parts) : fallbackBaseMap(parts);
+        Map<String, TransformData> target = targetTransforms(parts, forms, baseMap);
+        Map<String, TransformData> interpolated = interpolate(stack, target);
+
+        // 1) 解析每部件网格缓存与包围盒
+        Map<String, CachedMesh> partMeshes = new HashMap<>();
+        Map<String, float[]> localBounds = new HashMap<>();
+        for (PartState p : parts) {
+            CachedMesh cm = cachedMesh(p, wm);
+            if (cm != null) {
+                partMeshes.put(p.partId(), cm);
+                localBounds.put(p.partId(), cm.data.bounds());
+            } else {
+                localBounds.put(p.partId(), fallbackBounds(p));
+            }
+        }
+
+        // 2) 锚点变换的逆矩阵：把握持部件原点与朝向对齐到物品空间；再叠加上手部握点姿态偏移的逆矩阵（调整手持姿势同步到成品）
+        String anchorId = resolveAnchorId(parts, wm.handAnchorPartId());
+        TransformData anchorTf = interpolated.getOrDefault(anchorId, baseMap.getOrDefault(anchorId, TransformData.IDENTITY));
+        TransformData ho = wm.handPoseOffset();
+        Quaternionf hoq = new Quaternionf(ho.qx(), ho.qy(), ho.qz(), ho.qw()).normalize();
+        Matrix4f handOffsetInv = new Matrix4f().translate(ho.px(), ho.py(), ho.pz()).rotate(hoq).invert();
+        Matrix4f anchorInv = new Matrix4f(handOffsetInv).mul(new Matrix4f(toMatrix(anchorTf)).invert());
+
+        // 缩放比例与基础锚点固定由形态 0 原始姿态决定（绝不因切换形态或切换提交改变整把武器的缩放比例）
+        Matrix4f baseAnchorInv = new Matrix4f(toMatrix(baseMap.getOrDefault(anchorId, TransformData.IDENTITY))).invert();
+        float bMinX = Float.MAX_VALUE, bMinY = Float.MAX_VALUE, bMinZ = Float.MAX_VALUE;
+        float bMaxX = -Float.MAX_VALUE, bMaxY = -Float.MAX_VALUE, bMaxZ = -Float.MAX_VALUE;
+        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, minZ = Float.MAX_VALUE;
+        float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
+        for (PartState p : parts) {
+            float[] b = localBounds.get(p.partId());
+            TransformData tf = interpolated.getOrDefault(p.partId(), baseMap.getOrDefault(p.partId(), p.transform()));
+            Matrix4f local = new Matrix4f(anchorInv).mul(toMatrix(tf));
+            Matrix4f baseLocal = new Matrix4f(baseAnchorInv).mul(toMatrix(baseMap.getOrDefault(p.partId(), p.transform())));
+            for (int cx = 0; cx < 2; cx++) {
+                for (int cy = 0; cy < 2; cy++) {
+                    for (int cz = 0; cz < 2; cz++) {
+                        Vector3f v = new Vector3f(cx == 0 ? b[0] : b[3], cy == 0 ? b[1] : b[4], cz == 0 ? b[2] : b[5]);
+                        Vector3f bv = new Vector3f(v);
+                        local.transformPosition(v);
+                        baseLocal.transformPosition(bv);
+                        minX = Math.min(minX, v.x);
+                        minY = Math.min(minY, v.y);
+                        minZ = Math.min(minZ, v.z);
+                        maxX = Math.max(maxX, v.x);
+                        maxY = Math.max(maxY, v.y);
+                        maxZ = Math.max(maxZ, v.z);
+                        bMinX = Math.min(bMinX, bv.x);
+                        bMinY = Math.min(bMinY, bv.y);
+                        bMinZ = Math.min(bMinZ, bv.z);
+                        bMaxX = Math.max(bMaxX, bv.x);
+                        bMaxY = Math.max(bMaxY, bv.y);
+                        bMaxZ = Math.max(bMaxZ, bv.z);
+                    }
+                }
+            }
+        }
+        float baseMaxSpan = Math.max(0.001f, Math.max(bMaxX - bMinX, Math.max(bMaxY - bMinY, bMaxZ - bMinZ)));
+        float targetSize = isGui ? 0.92f : 1.05f;
+        float uniformScale = Math.max(0.02f, Math.min(8f, targetSize / baseMaxSpan));
+
+        Matrix4f root = new Matrix4f();
+        if (isGui) {
+            root.translate(-(minX + maxX) * 0.5f, -(minY + maxY) * 0.5f, -(minZ + maxZ) * 0.5f);
+        }
+        root.scale(uniformScale);
+        root.mul(anchorInv);
+
+        if (isGui) {
+            Lighting.setupFor3DItems();
+            RenderSystem.enableDepthTest();
+        }
+
+        poseStack.pushPose();
+        // 原版 ItemRenderer 在进入 BEWLR 前平移了 (-0.5, -0.5, -0.5)，这里回到物品中心空间
+        poseStack.translate(0.5f, 0.5f, 0.5f);
+        if (!isGui) {
+            applyThirdPersonBehaviorPose(poseStack, stack, transformType);
+        }
+        poseStack.mulPose(root);
+
+        for (PartState part : parts) {
+            TransformData tf = interpolated.getOrDefault(part.partId(), part.transform());
+            poseStack.pushPose();
+            poseStack.mulPose(toMatrix(tf));
+            CachedMesh cm = partMeshes.get(part.partId());
+            if (cm != null) {
+                Map<String, PartMaterialResolver.PartLook> looks =
+                        PartMaterialResolver.forItem(part.fills(), wm, cm.data);
+                PartMeshRenderer.drawMesh(poseStack, bufferSource, cm.baked, looks, packedLight,
+                        packedOverlay, part.finish().glow() && part.finish().runeCount() > 0);
+                PartMeshRenderer.stickers(poseStack,bufferSource,cm.data,part,packedLight);
+                PartMeshRenderer.gemLayer(poseStack,bufferSource,cm.data,part,packedLight);
+                PartMeshRenderer.runeLayer(poseStack,bufferSource,cm.data,part,packedLight);
+                PartMeshRenderer.glossLayer(poseStack,bufferSource,cm.data,part,packedLight);
+            } else {
+                float[] b = localBounds.get(part.partId());
+                PartMaterialResolver.PartLook look = PartMaterialResolver.singleLook(part.fills(), null, "solid");
+                PartMeshRenderer.drawTexturedCube(poseStack, bufferSource,
+                        b[3] - b[0], b[4] - b[1], b[5] - b[2], look, packedLight, stack.hasFoil());
+            }
+            poseStack.popPose();
+        }
+        poseStack.popPose();
+
+        if (isGui) {
+            MultiBufferSource.BufferSource bs = bufferSource instanceof MultiBufferSource.BufferSource bsrc
+                    ? bsrc : Minecraft.getInstance().renderBuffers().bufferSource();
+            bs.endBatch();
+            RenderSystem.enableDepthTest();
+            Lighting.setupFor3DItems();
+        }
+        this.animatable = null;
+        this.currentItemStack = null;
+    }
+
+
+    /** 第三人称手持（非第一人称）针对弓/弩/三叉戟的杆身轴向微调：模型柄部在根原点、杆身沿 +Y。 */
+    private static void applyThirdPersonBehaviorPose(PoseStack poseStack, ItemStack stack, ItemDisplayContext context) {
+        boolean tpRight = context == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND;
+        boolean tpLeft = context == ItemDisplayContext.THIRD_PERSON_LEFT_HAND;
+        if (!tpRight && !tpLeft) {
+            return;
+        }
+        int sign = tpRight ? 1 : -1;
+        String behavior = com.morrow.glorymod.weapon.VanillaWeaponBehavior.behaviorOf(stack);
+        switch (behavior) {
+            case "bow" -> {
+                poseStack.translate(0.0f, 0.0f, 0.08f);
+                poseStack.mulPose(Axis.XP.rotationDegrees(70.0f));
+                poseStack.mulPose(Axis.ZP.rotationDegrees(sign * -12.0f));
+            }
+            case "crossbow" -> {
+                poseStack.mulPose(Axis.XP.rotationDegrees(78.0f));
+                poseStack.mulPose(Axis.ZP.rotationDegrees(sign * -35.0f));
+                poseStack.translate(0.0f, -0.05f, 0.05f);
+            }
+            case "trident" -> {
+                poseStack.mulPose(Axis.XP.rotationDegrees(40.0f));
+                poseStack.mulPose(Axis.YP.rotationDegrees(sign * 18.0f));
+                poseStack.mulPose(Axis.ZP.rotationDegrees(sign * -18.0f));
+            }
+            default -> {
+            }
+        }
+    }
+
+    private CachedMesh cachedMesh(PartState part, WeaponMeshes wm) {
+        String json = wm.meshes().get(part.meshId());
+        if (json == null) {
+            json = wm.meshes().get("meshes/" + part.partId() + ".json");
+        }
+        if (json == null) {
+            return null;
+        }
+        CachedMesh hit = meshCache.get(json);
+        if (hit != null) {
+            return hit;
+        }
+        try {
+            JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+            CachedMesh cm = MeshJson.fromJson(root).map(m -> new CachedMesh(m)).orElse(null);
+            if (cm != null) {
+                meshCache.put(json, cm);
+            }
+            return cm;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static float[] fallbackBounds(PartState part) {
+        List<Float> ms = part.meshSize();
+        float sx = ms.size() == 3 ? ms.get(0) : 0.16f;
+        float sy = ms.size() == 3 ? ms.get(1) : 0.5f;
+        float sz = ms.size() == 3 ? ms.get(2) : 0.08f;
+        return new float[]{-sx / 2f, -sy / 2f, -sz / 2f, sx / 2f, sy / 2f, sz / 2f};
+    }
+
+    private static int partsKeyHash(ItemStack stack) {
+        com.morrow.glorymod.weapon.AssemblyProgress pr = stack.get(ModDataComponents.ASSEMBLY_PROGRESS.get());
+        if (pr == null) {
+            return 0;
+        }
+        int h = 1;
+        for (com.morrow.glorymod.part.PartState p : pr.parts()) {
+            h = 31 * h + p.partId().hashCode();
+        }
+        return h;
+    }
+
+    private Map<String, TransformData> interpolate(ItemStack stack, Map<String, TransformData> target) {
+        WeaponForms wf = stack.get(ModDataComponents.WEAPON_FORMS.get());
+        // 稳定的渲染实例 key：不随 currentIndex 或背包同步后的新 stack 引用变化（否则切换时会新建 SwitchAnimState 导致瞬间跳到目标而闪一下）
+        String id = "f" + (wf != null ? wf.forms().hashCode() : 0) + "_" + partsKeyHash(stack);
+        int currentIndex = -1;
+        if (wf != null) {
+            currentIndex = wf.currentIndex();
+        }
+        SwitchAnimState st = switchStates.get(id);
+        if (st == null) {
+            if (switchStates.size() > 32) {
+                switchStates.clear();
+            }
+            st = new SwitchAnimState(currentIndex);
+            st.lastComputed = new LinkedHashMap<>(target);
+            switchStates.put(id, st);
+        }
+        if (st.lastIndex != currentIndex) {
+            st.fromMap = new LinkedHashMap<>(st.lastComputed);
+            st.startMillis = System.currentTimeMillis();
+            st.lastIndex = currentIndex;
+        }
+        long elapsed = System.currentTimeMillis() - st.startMillis;
+        float t = st.fromMap.isEmpty() ? 1f : Math.max(0f, Math.min(1f, (float) elapsed / SWITCH_DURATION_MS));
+        t = t * t * (3f - 2f * t); // smoothstep
+        Map<String, TransformData> out = new LinkedHashMap<>();
+        for (Map.Entry<String, TransformData> e : target.entrySet()) {
+            TransformData dst = e.getValue();
+            TransformData src = st.fromMap.get(e.getKey());
+            out.put(e.getKey(), src == null || t >= 1f ? dst : lerpTransform(src, dst, t));
+        }
+        st.lastComputed = out;
+        return out;
+    }
+
+    static TransformData lerpTransform(TransformData a, TransformData b, float t) {
+        Quaternionf qa = new Quaternionf(a.qx(), a.qy(), a.qz(), a.qw()).normalize();
+        Quaternionf qb = new Quaternionf(b.qx(), b.qy(), b.qz(), b.qw()).normalize();
+        qa.slerp(qb, t);
+        return new TransformData(
+                a.px() + (b.px() - a.px()) * t,
+                a.py() + (b.py() - a.py()) * t,
+                a.pz() + (b.pz() - a.pz()) * t,
+                qa.x, qa.y, qa.z, qa.w,
+                a.sx() + (b.sx() - a.sx()) * t,
+                a.sy() + (b.sy() - a.sy()) * t,
+                a.sz() + (b.sz() - a.sz()) * t);
+    }
+
+    private static Map<String, TransformData> targetTransforms(List<PartState> parts, WeaponForms forms,
+                                                                Map<String, TransformData> baseMap) {
+        Map<String, TransformData> out = new LinkedHashMap<>();
+        WeaponForm form = forms != null ? forms.currentForm() : null;
+        Map<String, TransformData> formMap = form != null ? form.partTransforms() : Map.of();
+        for (PartState p : parts) {
+            TransformData dst = formMap.getOrDefault(p.partId(), baseMap.getOrDefault(p.partId(), p.transform()));
+            TransformData base = baseMap.getOrDefault(p.partId(), p.transform());
+            // 魔法部件（勾选“魔法部件”）的变形动画允许缩放：保留形态目标缩放；非魔法部件仍锁定基础姿态缩放
+            float sx = p.allowFloating() ? dst.sx() : base.sx();
+            float sy = p.allowFloating() ? dst.sy() : base.sy();
+            float sz = p.allowFloating() ? dst.sz() : base.sz();
+            out.put(p.partId(), new TransformData(dst.px(), dst.py(), dst.pz(), dst.qx(), dst.qy(), dst.qz(), dst.qw(),
+                    sx, sy, sz));
+        }
+        return out;
+    }
+
+    private static Map<String, TransformData> fallbackBaseMap(List<PartState> parts) {
+        Map<String, TransformData> m = new LinkedHashMap<>();
+        for (PartState p : parts) {
+            m.put(p.partId(), p.transform());
+        }
+        return m;
+    }
+
+    private static String resolveAnchorId(List<PartState> parts, String declared) {
+        if (declared != null && !declared.isEmpty()) {
+            for (PartState p : parts) {
+                if (declared.equals(p.partId())) {
+                    return declared;
+                }
+            }
+        }
+        for (String slot : new String[]{"grip", "handle"}) {
+            for (PartState p : parts) {
+                if (slot.equals(p.slot())) {
+                    return p.partId();
+                }
+            }
+        }
+        return parts.get(0).partId();
+    }
+
+    private static Matrix4f toMatrix(TransformData t) {
+        Quaternionf q = new Quaternionf(t.qx(), t.qy(), t.qz(), t.qw()).normalize();
+        return new Matrix4f().translate(t.px(), t.py(), t.pz()).rotate(q).scale(t.sx(), t.sy(), t.sz());
+    }
+}

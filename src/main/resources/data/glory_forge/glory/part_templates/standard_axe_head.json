@@ -1,0 +1,24 @@
+{
+  "displayName": "Standard Axe Head",
+  "slot": "axe_head",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    288,
+    432,
+    576
+  ],
+  "defaultCubeSize": [
+    0.3,
+    0.5,
+    0.08
+  ],
+  "ports": [
+    "base",
+    "tip"
+  ],
+  "allowedMaterialTags": [
+    "metal"
+  ],
+  "attributeBonuses": {},
+  "weightMultiplier": 1.0
+}

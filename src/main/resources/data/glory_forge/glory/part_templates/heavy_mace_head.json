@@ -1,0 +1,27 @@
+{
+  "displayName": "Heavy Mace Head",
+  "slot": "mace_head",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    432,
+    576,
+    288
+  ],
+  "defaultCubeSize": [
+    0.26,
+    0.3,
+    0.26
+  ],
+  "ports": [
+    "base",
+    "tip"
+  ],
+  "allowedMaterialTags": [
+    "metal"
+  ],
+  "attributeBonuses": {
+    "attack": 1.2,
+    "attackSpeed": -0.3
+  },
+  "weightMultiplier": 1.35
+}

@@ -1,0 +1,27 @@
+{
+  "displayName": "Heavy Hoe Head",
+  "slot": "hoe_head",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    432,
+    576,
+    288
+  ],
+  "defaultCubeSize": [
+    0.34,
+    0.12,
+    0.1
+  ],
+  "ports": [
+    "base",
+    "tip"
+  ],
+  "allowedMaterialTags": [
+    "metal"
+  ],
+  "attributeBonuses": {
+    "attack": 0.6,
+    "attackSpeed": -0.15
+  },
+  "weightMultiplier": 1.15
+}

@@ -1,0 +1,28 @@
+{
+  "displayName": "Crossbow",
+  "slots": [
+    "crossbow_body",
+    "grip"
+  ],
+  "attributeBonuses": {
+    "attack": 3.0,
+    "attackSpeed": 0.0
+  },
+  "abilities": [],
+  "tool": {
+    "miningSpeed": 1.0,
+    "damagePerBlock": 1,
+    "level": "stone"
+  },
+  "canFellTree": false,
+  "durabilityMultiplier": 1.0,
+  "mechanics": {
+    "behavior": "crossbow",
+    "mineTag": "",
+    "chainMine": false,
+    "useAnim": "crossbow"
+  },
+  "coreSlots": [
+    "crossbow_body"
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "displayName": "铜",
+  "volumes": {
+    "ingot": 144,
+    "block": 1296
+  },
+  "items": {
+    "ingot": "minecraft:copper_ingot",
+    "block": "minecraft:copper_block"
+  },
+  "attributes": {
+    "attack": 1.6,
+    "durability": 190.0,
+    "weight": 1.05
+  },
+  "specialBonuses": [],
+  "allowFloating": false,
+  "texture": "minecraft:textures/block/copper_block.png",
+  "tint": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "mining": {
+    "level": "copper",
+    "speed": 4.0,
+    "range": 3
+  },
+  "attributeBasis": {
+    "basisMb": 288,
+    "values": {
+      "attack": 1.5,
+      "durability": 240.0
+    }
+  },
+  "tags": [
+    "metal"
+  ],
+  "repairDurability": 85,
+  "integrityLoss": 0.055,
+  "hardness": 2,
+  "gemSlots": 2,
+  "density": 8.96
+}

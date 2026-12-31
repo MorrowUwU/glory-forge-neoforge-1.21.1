@@ -1,0 +1,27 @@
+{
+  "displayName": "Standard Grip",
+  "slot": "grip",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    288,
+    432
+  ],
+  "defaultCubeSize": [
+    0.08,
+    0.3,
+    0.08
+  ],
+  "ports": [
+    "top",
+    "bottom"
+  ],
+  "allowedMaterialTags": [
+    "metal",
+    "wood"
+  ],
+  "attributeBonuses": {
+    "attack": 0.1,
+    "attackSpeed": 0.05
+  },
+  "weightMultiplier": 0.9
+}

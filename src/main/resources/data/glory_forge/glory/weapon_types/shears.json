@@ -1,0 +1,33 @@
+{
+  "displayName": "Shears",
+  "slots": [
+    "shear_blade",
+    "grip"
+  ],
+  "attributeBonuses": {
+    "attack": 0.0,
+    "attackSpeed": -1.6
+  },
+  "abilities": [
+    "shears_dig",
+    "shears_harvest",
+    "shears_trim",
+    "shears_carve"
+  ],
+  "tool": {
+    "miningSpeed": 5.0,
+    "damagePerBlock": 1,
+    "level": "stone"
+  },
+  "canFellTree": false,
+  "durabilityMultiplier": 1.0,
+  "mechanics": {
+    "behavior": "shears",
+    "mineTag": "",
+    "chainMine": true,
+    "useAnim": ""
+  },
+  "coreSlots": [
+    "shear_blade"
+  ]
+}

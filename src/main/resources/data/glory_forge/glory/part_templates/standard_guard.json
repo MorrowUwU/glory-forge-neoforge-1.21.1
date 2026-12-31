@@ -1,0 +1,25 @@
+{
+  "displayName": "Standard Guard",
+  "slot": "guard",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    144,
+    288
+  ],
+  "defaultCubeSize": [
+    0.4,
+    0.08,
+    0.12
+  ],
+  "ports": [
+    "top",
+    "bottom"
+  ],
+  "allowedMaterialTags": [
+    "metal"
+  ],
+  "attributeBonuses": {
+    "attackSpeed": 0.1
+  },
+  "weightMultiplier": 0.9
+}

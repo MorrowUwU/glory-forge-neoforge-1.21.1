@@ -1,0 +1,45 @@
+{
+  "displayName": "钻石",
+  "volumes": {
+    "ingot": 144,
+    "block": 1296
+  },
+  "items": {
+    "ingot": "minecraft:diamond",
+    "block": "minecraft:diamond_block"
+  },
+  "attributes": {
+    "attack": 2.8,
+    "durability": 780.0,
+    "weight": 1.2
+  },
+  "specialBonuses": [],
+  "allowFloating": false,
+  "texture": "minecraft:textures/block/diamond_block.png",
+  "tint": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "mining": {
+    "level": "diamond",
+    "speed": 8.0,
+    "range": 5
+  },
+  "attributeBasis": {
+    "basisMb": 288,
+    "values": {
+      "attack": 3.0,
+      "durability": 1561.0
+    }
+  },
+  "tags": [
+    "metal"
+  ],
+  "repairDurability": 320,
+  "integrityLoss": 0.03,
+  "hardness": 5,
+  "gemSlots": 3,
+  "density": 3.52
+}

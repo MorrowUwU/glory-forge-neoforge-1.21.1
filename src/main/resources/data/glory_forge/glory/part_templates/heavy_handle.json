@@ -1,0 +1,28 @@
+{
+  "displayName": "Heavy Handle",
+  "slot": "handle",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    432,
+    576,
+    288
+  ],
+  "defaultCubeSize": [
+    0.1,
+    0.52,
+    0.1
+  ],
+  "ports": [
+    "top",
+    "bottom"
+  ],
+  "allowedMaterialTags": [
+    "metal",
+    "wood"
+  ],
+  "attributeBonuses": {
+    "attack": 0.3,
+    "attackSpeed": -0.1
+  },
+  "weightMultiplier": 1.15
+}

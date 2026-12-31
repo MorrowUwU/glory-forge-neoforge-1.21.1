@@ -1,0 +1,33 @@
+{
+  "displayName": "Hoe",
+  "slots": [
+    "hoe_head",
+    "handle",
+    "grip"
+  ],
+  "attributeBonuses": {
+    "attack": 0.0,
+    "attackSpeed": -3.0
+  },
+  "abilities": [
+    "hoe_dig",
+    "till",
+    "hoe_till"
+  ],
+  "tool": {
+    "miningSpeed": 4.0,
+    "damagePerBlock": 1,
+    "level": "stone"
+  },
+  "canFellTree": false,
+  "durabilityMultiplier": 1.0,
+  "mechanics": {
+    "behavior": "hoe",
+    "mineTag": "minecraft:mineable/hoe",
+    "chainMine": true,
+    "useAnim": ""
+  },
+  "coreSlots": [
+    "hoe_head"
+  ]
+}

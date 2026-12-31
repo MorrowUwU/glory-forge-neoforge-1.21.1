@@ -1,0 +1,27 @@
+{
+  "displayName": "Standard Handle",
+  "slot": "handle",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    288,
+    432,
+    576
+  ],
+  "defaultCubeSize": [
+    0.08,
+    0.5,
+    0.08
+  ],
+  "ports": [
+    "top",
+    "bottom"
+  ],
+  "allowedMaterialTags": [
+    "metal",
+    "wood"
+  ],
+  "attributeBonuses": {
+    "attackSpeed": 0.1
+  },
+  "weightMultiplier": 0.9
+}

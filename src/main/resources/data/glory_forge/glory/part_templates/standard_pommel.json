@@ -1,0 +1,25 @@
+{
+  "displayName": "Standard Pommel",
+  "slot": "pommel",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    144,
+    288
+  ],
+  "defaultCubeSize": [
+    0.12,
+    0.12,
+    0.12
+  ],
+  "ports": [
+    "top",
+    "bottom"
+  ],
+  "allowedMaterialTags": [
+    "metal"
+  ],
+  "attributeBonuses": {
+    "attackSpeed": 0.1
+  },
+  "weightMultiplier": 0.8
+}

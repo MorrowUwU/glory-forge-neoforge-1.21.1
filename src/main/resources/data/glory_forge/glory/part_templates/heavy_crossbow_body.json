@@ -1,0 +1,28 @@
+{
+  "displayName": "Heavy Crossbow Body",
+  "slot": "crossbow_body",
+  "allowFloating": false,
+  "budgetOptionsMb": [
+    432,
+    576,
+    288
+  ],
+  "defaultCubeSize": [
+    0.34,
+    0.1,
+    0.14
+  ],
+  "ports": [
+    "top",
+    "bottom"
+  ],
+  "allowedMaterialTags": [
+    "metal",
+    "wood"
+  ],
+  "attributeBonuses": {
+    "attack": 0.8,
+    "attackSpeed": -0.15
+  },
+  "weightMultiplier": 1.2
+}

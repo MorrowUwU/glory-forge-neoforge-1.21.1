@@ -1,0 +1,31 @@
+{
+  "displayName": "Trident",
+  "slots": [
+    "trident_head",
+    "handle",
+    "grip"
+  ],
+  "attributeBonuses": {
+    "attack": 8.0,
+    "attackSpeed": -2.9
+  },
+  "abilities": [
+    "trident_throw"
+  ],
+  "tool": {
+    "miningSpeed": 1.0,
+    "damagePerBlock": 1,
+    "level": "stone"
+  },
+  "canFellTree": false,
+  "durabilityMultiplier": 1.0,
+  "mechanics": {
+    "behavior": "trident",
+    "mineTag": "",
+    "chainMine": false,
+    "useAnim": "spear"
+  },
+  "coreSlots": [
+    "trident_head"
+  ]
+}
