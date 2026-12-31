@@ -105,6 +105,7 @@ public final class CraftScreen extends Screen {
     private boolean draggingArt = false, draggingSticker = false, rotatingPreview = false;
     private int lastCell = -1;
     private int heldLastMs = -1;                                // 铭文刻符按住方向键连续走的上次发键时刻
+    private int heldBlockedDir = -1;                            // 连走顶到墙/非法格的方向：松手或换向前不再连发（避免刻歪刷屏）
     private double rotLastX, rotLastY;
     private float previewZoom = 1f;                             // 预览区滚轮缩放（1=适配边框）
     private ClientWorkbenchUI.CraftPartPreview preview;
@@ -233,7 +234,7 @@ public final class CraftScreen extends Screen {
         }
         if(t!=null && !t.done){
             if(t.kind.equals("forge")&&key==32)play(0);
-            if(t.kind.equals("rune")){int dir=switch(key){case 87,265->0;case 68,262->1;case 83,264->2;case 65,263->3;default->-1;};if(dir>=0){play(dir);heldLastMs=elapsed();}}
+            if(t.kind.equals("rune")){int dir=switch(key){case 87,265->0;case 68,262->1;case 83,264->2;case 65,263->3;default->-1;};if(dir>=0){heldBlockedDir=-1;play(dir);heldLastMs=elapsed();}}
         }return true;
     }
     /** 铭文刻符：按住方向键/WASD 每 70ms 连续走一格（单击仍由 keyPressed 立即响应）。 */
@@ -248,12 +249,15 @@ public final class CraftScreen extends Screen {
     }
     @Override public void tick(){
         super.tick();
-        if(t==null||t.done||!t.kind.equals("rune")||editorMode()){heldLastMs=-1;return;}
+        if(t==null||t.done||!t.kind.equals("rune")||editorMode()){heldLastMs=-1;heldBlockedDir=-1;return;}
         int dir=heldDir();
-        if(dir<0){heldLastMs=-1;return;}
+        if(dir<0){heldLastMs=-1;heldBlockedDir=-1;return;}
+        if(dir==heldBlockedDir)return;                          // 顶着墙/未轮到的符眼：不再每 70ms 记一次刻歪
         int ms=elapsed();
         if(heldLastMs>=0 && ms-heldLastMs<RUNE_REPEAT_MS)return;
+        int errBefore=t.errors;
         play(dir);heldLastMs=ms;
+        if(t.errors>errBefore)heldBlockedDir=dir;
     }
     @Override public boolean mouseClicked(double a,double b,int button){
         if(button==0){

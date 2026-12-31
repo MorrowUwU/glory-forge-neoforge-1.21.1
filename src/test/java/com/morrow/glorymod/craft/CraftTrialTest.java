@@ -248,6 +248,22 @@ class CraftTrialTest {
     }
 
     @Test
+    void runeLitEyeStaysPassableAfterUndo() {
+        Rules r = new Rules();
+        // 2×2：0=起点，1=符眼1，2=走道，3=终点；rows=1
+        Trial t = board(2, r, 2, 1, new int[]{2, 4, 1, 3});
+        move(t, 1, r); // 0 -> 1：点亮符眼 1
+        check(t.next == 1 && t.errors == 0, "eye 1 lit");
+        move(t, 3, r); // 1 -> 0：回刀
+        check(t.position == 0 && t.trailLen == 1 && t.next == 1, "undo keeps the lit eye");
+        move(t, 1, r); // 0 -> 1：再次进入已点亮的符眼应被允许
+        check(t.errors == 0 && t.position == 1 && t.next == 1,
+                "lit eye can be crossed again without error: " + t.feedback);
+        move(t, 2, r); // 1 -> 3：收笔
+        check(t.done && t.errors == 0, "goal completes after crossing the lit eye again");
+    }
+
+    @Test
     void runeQualityUsesErrorsAndStepSlack() {
         Rules r = new Rules();
         // 2×2 全通：0=起点，1/2=走道，3=终点；par=3

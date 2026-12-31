@@ -54,7 +54,7 @@ public final class Rules {
     public int mazeRows=3, mazeMs=950, previewMs=900, polishMs=650, polishSlots=2;
     public float wallPenalty=.08f, slowPenalty=.45f, retryCap=.9f, polishBonus=.25f, trapCost=.12f, reward=.06f;
     /** 一笔刻符（docs/59）：步数容差 = 标准步数 × runeSlack，超出部分才按 slowPenalty 扣品质；障格比例 = base + 难度 × step。 */
-    public float runeSlack=.15f, runeObstacleBase=.15f, runeObstacleStep=.065f;
+    public float runeSlack=.15f, runeObstacleBase=.30f, runeObstacleStep=.06f;
     /** 打磨（docs/54-A）：每次打磨按品质与剩余空间累积方向加成；单方向上限 polishMax（0.25=+25%）。 */
     public float polishGain=0.12f, polishMax=0.25f;
     /** 提升打磨（首次清理之后）的方向加成倍率（品质仍为随机正态分布）。 */

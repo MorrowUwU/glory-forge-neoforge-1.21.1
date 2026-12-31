@@ -290,12 +290,15 @@ private boolean seen(int cell){for(int i=0;i<trailLen;i++)if(trail[i]==cell)retu
                 if(seen(p)){errors++;feedback="刻歪 · 旧痕不可再刻";steps++;time=ms;return true;}
                 if(cell>=EYE){
                     int k=cell-EYE;
-                    if(k!=next){errors++;feedback="刻歪 · 应先刻符眼 "+(next+1);steps++;time=ms;return true;}
-                    next++;
+                    if(k>next){errors++;feedback="刻歪 · 应先刻符眼 "+(next+1);steps++;time=ms;return true;}
+                    boolean fresh=k==next;
+                    if(fresh)next++;
+                    trail[trailLen++]=p; position=p;
+                    feedback=fresh?"符眼 "+next+"/"+rows+" 点亮":"符眼 "+(k+1)+" 已点亮";
+                    steps++; time=ms; return true;
                 }
                 trail[trailLen++]=p; position=p;
-                if(cell>=EYE)feedback="符眼 "+next+"/"+rows+" 点亮";
-                else if(cell==GOAL){done=true; feedback="收笔完成";}
+                if(cell==GOAL){done=true; feedback="收笔完成";}
                 else feedback="";
                 steps++; time=ms; return true;
             }
