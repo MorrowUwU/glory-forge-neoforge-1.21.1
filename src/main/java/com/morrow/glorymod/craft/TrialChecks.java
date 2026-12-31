@@ -6,25 +6,21 @@ import java.util.Arrays;
 public final class TrialChecks {
     private static void check(boolean ok){if(!ok)throw new AssertionError();}
     private static void move(Trial t,int dir,Rules r){check(t.accept(dir,t.time+150,r));}
-    private static void walk(Trial t,Rules r,boolean shortcut){
-        for(int row=0;row<t.rows;row++){
-            int dir=row%2==0?1:3,sign=row%2==0?1:-1;
-            for(int col=0;col<12;col++){
-                if(!shortcut && t.grid[t.position+sign]==2){
-                    move(t,2,r);move(t,2,r);move(t,dir,r);move(t,dir,r);move(t,0,r);move(t,0,r);col++;
-                }else move(t,dir,r);
-            }
-            check(t.next==row+1);
-            if(row+1<t.rows)for(int i=0;i<4;i++)move(t,2,r);
+    private static void solve(Trial t,Rules r){
+        int[] path=t.solution;
+        check(path!=null&&path.length>=2&&t.par==path.length-1);
+        for(int i=1;i<path.length;i++){
+            int a=path[i-1],b=path[i],dc=b%t.cols-a%t.cols,dr=b/t.cols-a/t.cols;
+            move(t,dr<0?0:dc>0?1:dr>0?2:3,r);
         }
-        check(t.done&&t.errors==0&&t.quality(r)==r.caps[t.difficulty]);
+        check(t.done&&t.errors==0&&t.steps==t.par&&t.next==t.rows&&t.quality(r)==r.caps[t.difficulty]);
     }
     private static Trial trial(String game,int d,long seed,Rules r){return new Trial(game,"blade","",d,12,0,seed,10,(int)(seed%17),false,r);}
     public static void main(String[] args){
         Rules r=new Rules();
         for(int d=0;d<3;d++)for(int seed=0;seed<256;seed++){
             Trial a=trial("rune",d,seed,r),b=trial("rune",d,seed,r);
-            check(Arrays.equals(a.grid,b.grid));walk(a,r,false);walk(b,r,true);
+            check(Arrays.equals(a.grid,b.grid)&&a.cols==7+d&&a.rows==3+d&&a.par>=a.rows+2);solve(a,r);solve(b,r);
             Trial hammer=trial("forge",d,seed,r);
             for(int i=0;i<10;i++){
                 int ms=hammer.time+200;
@@ -52,7 +48,15 @@ public final class TrialChecks {
         check(slow.acceptPolish(com.morrow.glorymod.polish.PolishTools.OIL,-2,sms,r));sms+=120;
         check(slow.acceptPolish(com.morrow.glorymod.polish.PolishTools.CLOTH,-3,sms,r));sms+=120;
         check(slow.done && slow.quality(r)>=r.polishQualityMin && slow.quality(r)<=1f);
-        Trial wrong=trial("rune",2,12,r);move(wrong,0,r);check(wrong.errors==1&&wrong.position==0);
-        System.out.println("通过：三档各 256 个种子，主路与捷径、十锤、打磨工序/上油/擦亮顺序、封顶、重复提交和奖惩。");
+        // 刻符：撞墙刻歪
+        Trial wrong=trial("rune",2,12,r);
+        int before=wrong.position,wallDir=-1;
+        for(int d=0;d<4&&wallDir<0;d++){
+            int dc=d==1?1:d==3?-1:0,dr=d==0?-1:d==2?1:0;
+            int c=before%wrong.cols+dc,rw=before/wrong.cols+dr;
+            if(c<0||rw<0||c>=wrong.cols||rw>=wrong.cols||wrong.grid[rw*wrong.cols+c]==0)wallDir=d;
+        }
+        check(wallDir>=0);move(wrong,wallDir,r);check(wrong.errors==1&&wrong.position==before);
+        System.out.println("通过：三档各 256 个种子，刻符见证路线全解、十锤、打磨工序/上油/擦亮顺序、封顶、重复提交和奖惩。");
     }
 }
