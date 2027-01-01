@@ -89,6 +89,7 @@ class CraftTrialTest {
         t.eyeMask = 0;
         t.affix = "";
         t.gateNeed = new int[0];
+        t.explored = new long[0];
         return t;
     }
 
@@ -103,8 +104,9 @@ class CraftTrialTest {
                 check(Arrays.equals(a.portals, b.portals) && Arrays.equals(a.solution, b.solution) && a.par == b.par
                                 && Arrays.equals(a.gateNeed, b.gateNeed) && java.util.Objects.equals(a.affix, b.affix),
                         "same seed -> same portals, gates, affix and witness path");
-                assertEquals(9 + 2 * d, a.cols, "maze size follows difficulty");
-                assertEquals(3 + d, a.rows, "eye count follows difficulty");
+                assertEquals(11, a.cols, "docs/75: single mode is 11x11 for every difficulty slot");
+                assertEquals(5, a.rows, "docs/75: single mode has 5 eyes (revealed one by one)");
+                check(!a.freeEyeOrder, "docs/75: eyes are sequential by default");
                 assertTrue(a.par >= Math.round(r.runePathMin * a.cols) && a.par <= Math.round(r.runePathMax * a.cols),
                         "par within target range: " + a.par);
                 int eyes = 0;
@@ -112,7 +114,7 @@ class CraftTrialTest {
                     check(cell != 0, "maze cells are corridors, not holes");
                     if (cell >= 4 && cell < Trial.ICE) eyes++;
                 }
-                assertEquals(3 + d, eyes, "every eye is placed once");
+                assertEquals(5, eyes, "every eye is placed once");
 
                 solve(a, r);
                 check(a.quality(r) == r.caps[d], "clean carve run reaches difficulty cap");
@@ -325,7 +327,7 @@ class CraftTrialTest {
         Rules r = new Rules();
         int[] dx = {0, 1, 0, -1}, dy = {-1, 0, 1, 0};
         for (int d = 0; d < 3; d++) {
-            int n = 9 + 2 * d, eyes = 3 + d;
+            int n = 11, eyes = 5;
             int minLen = Math.round(r.runePathMin * n), maxLen = Math.round(r.runePathMax * n);
             int seedsWithAllIceOnPath = 0, iceOnPathTotal = 0, iceTotal = 0, seeds = 120;
             for (int seed = 0; seed < seeds; seed++) {
@@ -368,6 +370,8 @@ class CraftTrialTest {
                 }
                 assertEquals(r.runeGateCount[d], gateCells, "gate count follows difficulty config");
                 check(start % n == 0 && goal % n == n - 1, "entrance on left border and exit on right border");
+                check(t.isExplored(1, start), "docs/75: fog reveals the spawn cell's neighbourhood at once");
+                check(!t.isExplored(1, goal), "docs/75: the far exit stays hidden under fog until explored");
                 check((t.walls[start] & 8) == 0, "outer wall opened at entrance");
                 check((t.walls[goal] & 2) == 0, "outer wall opened at exit");
                 // 墙对称性 + 边界开口规则：两侧同墙；除入口西、出口东外边界全封死
@@ -479,7 +483,7 @@ class CraftTrialTest {
                 assertEquals(gateCells, gatesOnPath, "docs/72: every gate sits on the witness route");
                 iceTotal += iceCells;
                 iceOnPathTotal += iceOnPath;
-                if (d > 0 && iceCells > 0 && iceOnPath == iceCells) seedsWithAllIceOnPath++;
+                if (iceCells > 0 && iceOnPath == iceCells) seedsWithAllIceOnPath++;
                 if (r.runePortalOptional[d]) {
                     check(jumps == 0, "optional portal stays off the witness path");
                     for (int p = 0; p < wantPairs; p++) {
@@ -516,12 +520,10 @@ class CraftTrialTest {
                 }
                 check(t.par >= minLen && t.par <= maxLen, "par in target range [" + minLen + "," + maxLen + "]: " + t.par);
             }
-            if (d > 0) {
-                check(iceTotal > 0 && iceOnPathTotal * 10 >= iceTotal * 7,
-                        "docs/72: most ice cells sit on the witness route (" + iceOnPathTotal + "/" + iceTotal + ")");
-                check(seedsWithAllIceOnPath * 10 >= seeds * 8,
-                        "docs/72: at least 80% of runs have all ice on the witness route (" + seedsWithAllIceOnPath + "/" + seeds + ")");
-            }
+            check(iceTotal > 0 && iceOnPathTotal * 10 >= iceTotal * 7,
+                    "docs/72: most ice cells sit on the witness route (" + iceOnPathTotal + "/" + iceTotal + ")");
+            check(seedsWithAllIceOnPath * 10 >= seeds * 8,
+                    "docs/72: at least 80% of runs have all ice on the witness route (" + seedsWithAllIceOnPath + "/" + seeds + ")");
         }
     }
 
@@ -907,62 +909,89 @@ class CraftTrialTest {
     @Test
     void runeAffixRollsDeterministicallyAndForcesEffects() {
         Rules r = new Rules();
-        // 默认仅极限开启词缀；同 seed 结果一致且词缀分布在多条上（不是恒定一条）
-        java.util.Set<String> seen = new java.util.HashSet<>();
-        java.util.Set<String> allowed = java.util.Set.of("mist", "ice", "tight_steps");
-        for (int seed = 0; seed < 64; seed++) {
-            Trial a = trial("rune", 2, seed, r);
-            Trial b = trial("rune", 2, seed, r);
-            assertEquals(a.affix, b.affix, "same seed -> same affix");
-            check(allowed.contains(a.affix), "v4 extreme pool: mist/ice/tight_steps only: " + a.affix);
-            seen.add(a.affix);
-        }
-        check(seen.size() >= 2, "affix roll is not stuck on one value: " + seen);
-        check(!seen.contains("no_undo"), "no_undo is retired since undo is free");
-        check(trial("rune", 1, 5, r).affix.isEmpty(), "hard has no affix by default");
-
-        // 退役的 no_undo：旧配置里残留也跳过，不再抽到
-        Rules retired = new Rules();
-        retired.runeAffixEnabled = new boolean[]{true, true, true};
-        retired.runeAffixPool = "no_undo";
-        check(trial("rune", 1, 11, retired).affix.isEmpty(), "retired no_undo is never rolled even if still in the pool");
-
-        // 用只含一个词缀的池强制验证每条效果（困难：free_order / portal_lock 都未启用）
-        String[] all = {"mist", "free_order", "ice", "portal_lock", "tight_steps"};
-        for (String affix : all) {
-            Rules x = new Rules();
-            x.runeAffixEnabled = new boolean[]{true, true, true};
-            x.runeAffixPool = affix;
-            Trial t = trial("rune", 1, 11, x);
-            assertEquals(affix, t.affix, "forced pool yields the affix");
-            assertEquals(Trial.affixName(affix).isEmpty(), false, "affix has a display name");
-            int ice = 0;
-            for (int cell : t.grid) if (cell == Trial.ICE) ice++;
-            switch (affix) {
-                case "free_order" -> check(t.freeEyeOrder, "free_order enables free eye order");
-                case "ice" -> assertEquals(x.runeIceCount[1] + 1, ice, "ice affix adds one ice cell");
-                case "portal_lock" -> check(t.portalLock, "portal_lock locks the portal until all eyes are lit");
-                case "tight_steps" -> {
-                    Rules y = new Rules();
-                    y.runeAffixEnabled = new boolean[]{true, true, true};
-                    y.runeAffixPool = affix;
-                    y.caps = new float[]{1f, 1f, 1f};
-                    Trial q = trial("rune", 1, 11, y);
-                    q.par = 20;
-                    q.trail = new int[25];
-                    q.trailLen = 22; // 铭纹 21 格
-                    float tight = q.quality(y);
-                    assertEquals(1f - y.slowPenalty / 20f, tight, 1e-4, "tight_steps removes the step slack");
-                    Rules z = new Rules();
-                    z.caps = new float[]{1f, 1f, 1f};
-                    Trial normal = trial("rune", 1, 11, z);
-                    normal.par = 20;
-                    normal.trail = new int[25];
-                    normal.trailLen = 22;
-                    assertEquals(1f, normal.quality(z), 1e-4, "without tight_steps the 5% slack still absorbs one step");
-                }
-                default -> check("mist".equals(affix), "mist is recognized");
+        // docs/75：随机词缀整套取消——三档默认都不抽词缀；迷雾是固定规则、步数零容忍与无回刀退役
+        for (int d = 0; d < 3; d++) {
+            for (int seed = 0; seed < 16; seed++) {
+                Trial t = trial("rune", d, seed, r);
+                assertEquals("", t.affix, "docs/75: no random affix by default");
+                check(!t.freeEyeOrder, "docs/75: sequential eyes by default");
+                assertEquals(1, t.portalCount(), "one portal pair");
+                check(t.portalLock, "docs/75: portal is locked until every eye is lit");
+                assertEquals(2, r.runeIceCount[d], "docs/75: two ice cells");
+                assertEquals(2, r.runeGateCount[d], "docs/75: two gates");
+                assertEquals(1, r.runeFogRadius[d], "docs/75: permanent fog radius 1");
             }
         }
+        // 退役/冗余的词缀即使在旧配置里残留也会跳过：no_undo、tight_steps（已退役）、mist（迷雾已是固定规则）
+        for (String skipped : new String[]{"no_undo", "tight_steps", "mist"}) {
+            Rules x = new Rules();
+            x.runeAffixEnabled = new boolean[]{true, true, true};
+            x.runeAffixPool = skipped;
+            check(trial("rune", 2, 11, x).affix.isEmpty(), skipped + " is skipped");
+        }
+        // 可选词缀仍可按配置强制：free_order / ice / portal_lock；mist 仅在迷雾半径 0 时才可能抽到
+        Rules fo = new Rules();
+        fo.runeAffixEnabled = new boolean[]{true, true, true};
+        fo.runeAffixPool = "free_order";
+        Trial f = trial("rune", 2, 11, fo);
+        assertEquals("free_order", f.affix, "forced pool yields the affix");
+        check(f.freeEyeOrder, "free_order enables free eye order");
+        solve(f, fo);
+
+        Rules ic = new Rules();
+        ic.runeAffixEnabled = new boolean[]{true, true, true};
+        ic.runeAffixPool = "ice";
+        Trial i = trial("rune", 2, 11, ic);
+        assertEquals("ice", i.affix);
+        int iceCount = 0;
+        for (int cell : i.grid) if (cell == Trial.ICE) iceCount++;
+        assertEquals(ic.runeIceCount[2] + 1, iceCount, "ice affix adds one ice cell");
+
+        Rules pl = new Rules();
+        pl.runeAffixEnabled = new boolean[]{true, true, true};
+        pl.runeAffixPool = "portal_lock";
+        pl.runePortalLock = new boolean[]{false, false, false};
+        Trial p = trial("rune", 2, 11, pl);
+        assertEquals("portal_lock", p.affix);
+        check(p.portalLock, "portal_lock locks the portal until all eyes are lit");
+
+        Rules mi = new Rules();
+        mi.runeAffixEnabled = new boolean[]{true, true, true};
+        mi.runeAffixPool = "mist";
+        mi.runeFogRadius = new int[]{0, 0, 0};
+        assertEquals("mist", trial("rune", 2, 11, mi).affix, "mist only rolls when fog is not already a rule");
+
+        for (String a : new String[]{"free_order", "ice", "portal_lock", "mist", "no_undo", "tight_steps"}) {
+            check(!Trial.affixName(a).isEmpty(), "legacy affix still has a display name: " + a);
+        }
+    }
+
+    @Test
+    void runeFogRevealsPermanentlyAndSurvivesUndoRestart() {
+        Rules r = new Rules();
+        // 3×3 全通：0=起点，8=终点
+        Trial t = board(2, r, 3, 0, new int[]{2, 1, 1, 1, 1, 1, 1, 1, 3});
+        check(t.isExplored(1, 0) && t.isExplored(1, 1) && t.isExplored(1, 3), "spawn reveals itself and its 4-neighbours");
+        check(!t.isExplored(1, 2) && !t.isExplored(1, 4) && !t.isExplored(1, 8), "cells outside radius 1 start hidden");
+        move(t, 1, r); // 0 -> 1：照亮 1 周围（0,1,2,4）
+        check(t.isExplored(1, 2) && t.isExplored(1, 4), "moving reveals new cells around the head");
+        check(!t.isExplored(1, 5) && !t.isExplored(1, 8), "cells outside radius stay hidden");
+        move(t, 3, r); // 1 -> 0：退一步
+        check(t.position == 0 && t.isExplored(1, 2) && t.isExplored(1, 4),
+                "v4.1: undo never re-hides explored cells");
+        move(t, 1, r); // 0 -> 1
+        move(t, 2, r); // 1 -> 4：照亮 4 周围（1,3,4,5,7）
+        check(t.position == 4 && t.isExplored(1, 5) && t.isExplored(1, 7), "walking reveals more of the fog");
+        check(t.accept(Trial.KEY_RESTART, t.time + 150, r), "restart accepted");
+        check(t.position == 0 && t.isExplored(1, 5) && t.isExplored(1, 7) && !t.isExplored(1, 8),
+                "v4.1: restart keeps the whole explored map, unexplored cells stay hidden");
+        // 存档/网络里只带位图：Gson 往返后探索记录仍在
+        Trial rt = Rules.Format.JSON.fromJson(Rules.Format.JSON.toJson(t), Trial.class);
+        check(rt != null && rt.isExplored(1, 5) && rt.isExplored(1, 7) && !rt.isExplored(1, 8),
+                "explored bitmap survives JSON save/restore");
+        // 旧存档（没有 explored 字段）按当前已刻路径重建：只补当前路径周围，不凭空点亮
+        t.explored = null;
+        check(t.isExplored(1, 1) && t.isExplored(1, 3) && !t.isExplored(1, 4),
+                "legacy save without explored rebuilds from the current trail only");
     }
 }

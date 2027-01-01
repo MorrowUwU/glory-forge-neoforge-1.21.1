@@ -85,6 +85,24 @@ public final class Rules {
                     }
                     r.configVersion=3;
                 }
+                // v3→v4（docs/75）：去掉普通/困难两档，只保留单一「11×11 · 永久迷雾 · 逐个显现符眼」模式；随机词缀整体取消
+                // （迷雾改为固定规则、步数零容忍退役）。字段仍等于 v3 默认值的自动升级，玩家改过的不动。
+                if(r.configVersion<4){
+                    if(obj!=null){
+                        if(r.runeMazeBase==9&&r.runeMazeStep==2){r.runeMazeBase=11;r.runeMazeStep=0;}
+                        if(r.runeEyesBase==3&&r.runeEyesStep==1){r.runeEyesBase=5;r.runeEyesStep=0;}
+                        r.runeBraidBase=migrate(obj,"runeBraidBase",.35f,.55f,r.runeBraidBase);
+                        r.runeBraidStep=migrate(obj,"runeBraidStep",.10f,0f,r.runeBraidStep);
+                        if(Arrays.equals(r.runeFreeEyeOrder,new boolean[]{false,false,true})) r.runeFreeEyeOrder=new boolean[]{false,false,false};
+                        if(Arrays.equals(r.runeFogRadius,new int[]{0,0,0})) r.runeFogRadius=new int[]{1,1,1};
+                        if(Arrays.equals(r.runeIceCount,new int[]{0,1,2})) r.runeIceCount=new int[]{2,2,2};
+                        if(Arrays.equals(r.runeGateCount,new int[]{0,0,2})) r.runeGateCount=new int[]{2,2,2};
+                        if(Arrays.equals(r.runePortalLock,new boolean[]{false,false,true})) r.runePortalLock=new boolean[]{true,true,true};
+                        if(Arrays.equals(r.runeAffixEnabled,new boolean[]{false,false,true})) r.runeAffixEnabled=new boolean[]{false,false,false};
+                        if("mist,free_order,ice,portal_lock,tight_steps".equals(r.runeAffixPool)) r.runeAffixPool="free_order,ice,portal_lock";
+                    }
+                    r.configVersion=4;
+                }
             }
             if(r!=null && r.caps.length==3 && r.caps[0]>0 && r.caps[0]<=r.caps[1] && r.caps[1]<1 && r.caps[2]==1 && r.runes.length>0 && r.runes.length<=16 && r.periodMs>500 && r.complexityPerHit>0 && r.partsPerHit>0 && r.maxBaseHits>=2 && r.complexityPeriodMs>=0 && r.complexityWindowFactor>=0 && r.overchargePerHit>=0 && r.maxExtraGroups>=1 && r.maxQuality>=1 && r.good>=r.perfect && r.perfect>0 && r.decayAt>0 && r.polishMs>0 && r.mazeMs>0 && r.retryCap>0 && r.polishSlots>0 && r.durabilityLock>=1 && r.switchCost>=0 && r.mazeFacesStep>0 && r.facesPerLevel>0 && r.minPeriodMs>0 && r.extraHits>0 && r.minimumIntegrity>=0 && r.minimumIntegrity<=1 && r.guarantee<r.floor && r.polishGain>=0 && r.polishImproveScale>=0 && r.polishMax>0 && r.polishCost!=null && r.polishChargePerDurability>=0 && r.polishChargePerHit>=0
                 && r.polishQualitySigma>0 && r.polishQualityMin>0 && r.polishQualityMin<=1 && r.polishQualityMean>=r.polishQualityMin && r.polishQualityMean<=1
@@ -104,8 +122,8 @@ public final class Rules {
         } catch(Exception ex){com.morrow.glorymod.GloryForge.LOGGER.warn("工艺配置读取失败",ex);}
         return defaults;
     }
-    /** 配置版本：0/缺失=旧版配置（load 时做默认值迁移）；1=docs/70；2=docs/72 起（普通传送阵默认改必经）；3=docs/74 v4（可擦改的一笔刻符）。 */
-    public int configVersion=3;
+    /** 配置版本：0/缺失=旧版配置（load 时做默认值迁移）；1=docs/70；2=docs/72 起（普通传送阵默认改必经）；3=docs/74 v4（可擦改的一笔刻符）；4=docs/75 单档 11×11「永久迷雾 + 逐个显现符眼」。 */
+    public int configVersion=4;
     public float[] caps={.7f,.9f,1};
     public float guarantee=.2f, floor=.25f, masterQuality=1, expertQuality=.85f;
     /** extra 目前用烈焰棒占位，后续换成昂贵材料只改此配置；追加锤每组额外消耗 1 个并追加 extraHits 锤。 */
@@ -130,39 +148,40 @@ public final class Rules {
     public float wallPenalty=.12f, slowPenalty=.60f, retryCap=.9f, polishBonus=.25f, trapCost=.12f, reward=.06f;
     /** 一笔刻符（docs/59）：步数容差 = 标准步数 × runeSlack，超出部分才按 slowPenalty 扣品质；障格比例 = base + 难度 × step。 */
     public float runeSlack=.05f, runeObstacleBase=.30f, runeObstacleStep=.06f;
-    /** 灵纹迷宫（docs/59 v2 / docs/74 v4）：死胡同编织比例 = runeBraidBase + 难度 × runeBraidStep（0.35/0.45/0.55，回路多、路线有得选）；
-     *  v4 起难度靠「找最短合法铭纹」（决策段筛选），不再靠低编织逼唯一路；最短解目标长度 = [runePathMin, runePathMax] × n 步。 */
-    public float runeBraidBase=.35f, runeBraidStep=.10f, runePathMin=2.0f, runePathMax=2.8f;
-    /** 灵纹迷宫棋盘尺寸与符眼数（docs/69 起可调）：n = runeMazeBase + 难度 × runeMazeStep（默认 9/11/13），符眼 = runeEyesBase + 难度 × runeEyesStep（默认 3/4/5）。 */
-    public int runeMazeBase=9, runeMazeStep=2, runeEyesBase=3, runeEyesStep=1;
-    /** 灵纹迷宫加难小巧思（docs/70，v4 调整见 docs/74），均按难度 [普通,困难,极限]：
-     *  - runeNumberNextOnly：符眼只给「下一个」标数字/高亮，其余未点亮符眼只画暗色小点（客户端表现）；
+    /** 灵纹迷宫（docs/59 v2 / docs/74 v4 / docs/75 单档）：单档 11×11，死胡同编织比例 = runeBraidBase + 难度 × runeBraidStep
+     *  （默认 0.55/0，回路多、路线有得选）；最短解目标长度 = [runePathMin, runePathMax] × n 步。 */
+    public float runeBraidBase=.55f, runeBraidStep=0f, runePathMin=2.0f, runePathMax=2.8f;
+    /** 灵纹迷宫棋盘尺寸与符眼数（docs/69 起可调；docs/75 起默认单档）：n = runeMazeBase + 难度 × runeMazeStep（默认 11×11），
+     *  符眼 = runeEyesBase + 难度 × runeEyesStep（默认 5）；三个难度槽位默认取同一组值。 */
+    public int runeMazeBase=11, runeMazeStep=0, runeEyesBase=5, runeEyesStep=0;
+    /** 灵纹迷宫加难小巧思（docs/70；docs/74/75 调整），均按难度 [普通,困难,极限]（docs/75 起三个槽位默认同值＝单一模式）：
+     *  - runeNumberNextOnly：true 时顺序模式只画「已点亮 + 下一个」符眼（未轮到的完全不画，逐个显现，docs/75）；false 则未轮到的画暗点；
      *  - runeUndos：已退役（v4 起退一步/重刻免费不限次）；字段保留只为兼容旧配置与旧存档；
-     *  - runeFogRadius：迷雾视野半径（0=全图可见，默认关闭），只显示已刻路径周围该半径内的格；
-     *  - runeIceCount：冰面滑行格数量，进入后沿方向滑到不能再滑（docs/72 起优先摆在见证路径的直线段上）；
-     *  - runeFreeEyeOrder：符眼顺序不限，点全所有符眼才放行出口（极限默认开启）；
-     *  - runeGateCount：封印格数量（docs/71/72，v4 默认只在极限摆 2 个）：自由顺序下挡住提前冲向后区的路线；
-     *  - runeAffixEnabled：是否每局随机抽 1 条词缀（docs/71，按难度；极限默认开启）；
-     *  - runeAffixPool：词缀池（逗号分隔：mist 迷雾 / free_order 符眼乱序 / ice 冰面+1 / portal_lock 传送阵锁定 / tight_steps 步数零容差；
-     *    no_undo 已退役，配置里残留也会跳过），与当前难度已有规则重复的词缀会被自动跳过。 */
+     *  - runeFogRadius：迷雾视野半径（0=全图可见；docs/75 起默认每档 1 格）：走过/照亮的格子永久显示（explored 位图），退一步/重刻都不清除；
+     *  - runeIceCount：冰面滑行格数量，进入后沿方向滑到不能再滑（docs/75 起默认每档 2 格）；
+     *  - runeFreeEyeOrder：符眼顺序不限，点全所有符眼才放行出口（docs/75 起默认关闭＝按 1→2→… 逐个点亮/显现）；
+     *  - runeGateCount：封印格数量（docs/75 起默认每档 2 个，需求 1 与 3 个符眼）；
+     *  - runeAffixEnabled：是否每局随机抽 1 条词缀（docs/75 起默认全关；随机词缀整套取消，迷雾改为固定规则）；
+     *  - runeAffixPool：词缀池（逗号分隔：free_order 符眼乱序 / ice 冰面+1 / portal_lock 传送阵锁定；mist 在迷雾固定开启时跳过，
+     *    no_undo、tight_steps 已退役，残留也跳过），与当前难度已有规则重复的词缀会被自动跳过。 */
     public boolean[] runeNumberNextOnly={true,true,true};
     public int[] runeUndos={3,2,1};
-    public int[] runeFogRadius={0,0,0};
-    public int[] runeIceCount={0,1,2};
-    public boolean[] runeFreeEyeOrder={false,false,true};
-    public int[] runeGateCount={0,0,2};
-    public boolean[] runeAffixEnabled={false,false,true};
-    public String runeAffixPool="mist,free_order,ice,portal_lock,tight_steps";
-    /** 灵纹迷宫传送阵（docs/67，v4 默认见 docs/74）：按难度 [普通,困难,极限]
-     *  - runePortalPairs：传送阵对数（v4 默认 1/1/1，第二对诱饵默认关）；
-     *  - runePortalOptional：该难度传送阵放在见证路线之外作「可选捷径」，par 仍按不传送计（默认关闭，三档都是最优路线会经过的捷径）；
-     *  - runePortalLock：符眼全部点亮后传送阵才激活（极限）；
-     *  - runePortalDecoy：第二对为单向诱饵 A→B，不在见证路线上（v4 默认关：试错免费后诱饵没有威胁）；
+    public int[] runeFogRadius={1,1,1};
+    public int[] runeIceCount={2,2,2};
+    public boolean[] runeFreeEyeOrder={false,false,false};
+    public int[] runeGateCount={2,2,2};
+    public boolean[] runeAffixEnabled={false,false,false};
+    public String runeAffixPool="free_order,ice,portal_lock";
+    /** 灵纹迷宫传送阵（docs/67，v4 默认见 docs/74，docs/75 单档）：按难度 [普通,困难,极限]
+     *  - runePortalPairs：传送阵对数（1/1/1）；
+     *  - runePortalOptional：该难度传送阵放在见证路线之外作「可选捷径」，par 仍按不传送计（默认关闭）；
+     *  - runePortalLock：符眼全部点亮后传送阵才激活（docs/75 起默认每档开启）；
+     *  - runePortalDecoy：第二对为单向诱饵 A→B，不在见证路线上（默认关）；
      *  - runePortalMinSkip / runePortalMaxSkip：最优路线经过传送阵时至少/至多跳过多少步。 */
     public int[] runePortalPairs={1,1,1};
     /** docs/72 生成算法 v2：普通难度不再把传送阵放在路外当「可选捷径」；可选模式仅保留给自定义配置。 */
     public boolean[] runePortalOptional={false,false,false};
-    public boolean[] runePortalLock={false,false,true};
+    public boolean[] runePortalLock={true,true,true};
     public boolean[] runePortalDecoy={false,false,false};
     public int runePortalMinSkip=4, runePortalMaxSkip=12;
     /** 打磨（docs/54-A）：每次打磨按品质与剩余空间累积方向加成；单方向上限 polishMax（0.25=+25%）。 */

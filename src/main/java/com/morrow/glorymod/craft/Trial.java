@@ -52,6 +52,8 @@ public final class Trial {
     public String affix="";
     /** 封印格（docs/71）：gateNeed[cell] &gt; 0 表示该格需已点亮至少 gateNeed[cell] 个符眼才可进入；长度 0 或旧存档缺失=无封印。 */
     public int[] gateNeed=new int[0];
+    /** 迷雾探索记录（docs/75）：explored 位图每格 1 bit，记录「曾被照亮过」的格子；只增不减（退一步/重刻/传送都不清除），随存档与网络同步。 */
+    public long[] explored=new long[0];
     /** 客户端「传送光弧」提示（transient，不参与存读档）：最近一次传送的发出端/落点与发生时刻（nanoTime 毫秒）。 */
     public transient int portalFxFrom,portalFxTo;
     public transient long portalFxAt;
@@ -153,6 +155,7 @@ public final class Trial {
         if(res==null)res=fallback;
         if(res==null){ carveFallback(n,eyes,rules,diff,freeOrder); return; }
         buildBoard(n,res.start,res.goal,res.eyeCells,res.walls,res.path,res.portals,res.oneWay,res.lock||lock,freeOrder);
+        reveal(fogAt(rules,diff),res.start); // 永久迷雾（docs/75）：开局照亮入口周围
         placeGates(rules,diff,res.path,eyes);
         placeIce(rules,diff,res.path,"ice".equals(affix)?1:0);
     }
@@ -180,6 +183,8 @@ public final class Trial {
             String s=raw.trim();
             if(s.isEmpty()||!AFFIXES.contains(s))continue;
             if(s.equals("no_undo"))continue; // 退一步/重刻免费不限次（docs/74），「无回刀」词缀没有意义，旧配置里残留也跳过
+            if(s.equals("tight_steps"))continue; // 「步数零容忍」已退役（docs/75），旧配置里残留也跳过
+            if(s.equals("mist")&&at(rules.runeFogRadius,diff,0)>0)continue; // 迷雾已是固定规则时跳过 mist 词缀
             if(s.equals("free_order")&&flag(rules.runeFreeEyeOrder,diff))continue;
             if(s.equals("portal_lock")&&(flag(rules.runePortalLock,diff)||flag(rules.runePortalOptional,diff)||at(rules.runePortalPairs,diff,0)<=0))continue;
             if(s.equals("mist")&&at(rules.runeFogRadius,diff,0)>0)continue;
@@ -320,6 +325,7 @@ public final class Trial {
         int[] eyeCells=new int[Math.min(eyes,n-2)];
         for(int k=0;k<eyeCells.length;k++)eyeCells[k]=1+k;
         buildBoard(n,0,n-1,eyeCells,walls,path,new int[0],new boolean[0],false,freeOrder);
+        reveal(fogAt(rules,diff),0);
         placeGates(rules,diff,path,eyes);
         placeIce(rules,diff,path,"ice".equals(affix)?1:0);
     }
@@ -662,6 +668,7 @@ public final class Trial {
         this.portalLock=lock;
         this.freeEyeOrder=freeOrder;
         this.gateNeed=new int[total];
+        this.explored=new long[(total+63)/64];
         eyeMask=0; undosUsed=0;
         cols=n; rows=eyeCells.length; par=path.length-1; goal=goalCell; position=start;
         solution=path.clone();
@@ -867,6 +874,51 @@ public final class Trial {
     public int undosLeft(Rules r){return -1;}
     /** 当前铭纹长度（已刻步数 = trailLen-1）：v4 结算（docs/74）与界面显示都只看它。 */
     public int carvedLength(){return trail==null?0:Math.max(0,Math.min(Math.max(0,trailLen),trail.length)-1);}
+    // ---------- 永久迷雾（docs/75） ----------
+    /** 该难度配置的迷雾视野半径（0=关闭迷雾、全图可见）。 */
+    private static int fogAt(Rules r,int diff){return Math.clamp(at(r==null?null:r.runeFogRadius,Math.clamp(diff,0,2),0),0,4);}
+    /** 本试炼的迷雾视野半径（按 Rules 当前难度）。 */
+    public int fogRadius(Rules r){return fogAt(r,difficulty);}
+    /**
+     * 返回「已探明」位图（docs/75）：旧存档/长度不符时按当前已刻路径与半径重建；半径≤0 返回全未探明。
+     * 只增不减：退一步、重刻、撤回传送都不会清除已探明的格子。
+     */
+    public long[] exploredBits(int radius){
+        int total=cols>0?cols*cols:0;
+        int words=(total+63)/64;
+        if(radius<=0||words<=0)return new long[Math.max(0,words)];
+        if(explored==null||explored.length!=words){
+            explored=new long[words];
+            int len=trail==null?0:Math.min(Math.max(0,trailLen),trail.length);
+            for(int i=0;i<len;i++)revealAt(radius,trail[i]);
+        }
+        return explored;
+    }
+    /** 照亮 cell 周围曼哈顿距离 ≤ radius 的格子（写入 explored 位图）。 */
+    private void revealAt(int radius,int cell){
+        if(radius<=0||explored==null||cols<=0||cell<0||cell>=cols*cols)return;
+        int cx=cell%cols, cy=cell/cols;
+        for(int dy=-radius;dy<=radius;dy++)for(int dx=-radius;dx<=radius;dx++){
+            if(Math.abs(dx)+Math.abs(dy)>radius)continue;
+            int nx=cx+dx, ny=cy+dy;
+            if(nx<0||ny<0||nx>=cols||ny>=cols)continue;
+            int idx=ny*cols+nx;
+            explored[idx>>6]|=1L<<(idx&63);
+        }
+    }
+    /** 照亮 cell 周围（旧存档先按当前路径补齐位图）。 */
+    private void reveal(int radius,int cell){
+        if(radius<=0)return;
+        exploredBits(radius);
+        revealAt(radius,cell);
+    }
+    /** 该格是否已被照亮（radius≤0 恒为 true）。 */
+    public boolean isExplored(int radius,int cell){
+        if(radius<=0)return true;
+        long[] b=exploredBits(radius);
+        int total=cols>0?cols*cols:0;
+        return cell>=0&&cell<total&&(b[cell>>6]&(1L<<(cell&63)))!=0;
+    }
     /** 按当前剩余路径重算符眼点亮状态（docs/74）：擦掉经过符眼的格子后该符眼随之熄灭，避免「摸一下就永久记住」的漏洞。 */
     private void recomputeEyes(){
         boolean[] lit=new boolean[Math.max(0,rows)];
@@ -1013,6 +1065,8 @@ public final class Trial {
                 if(key<0||key>KEY_RESTART)return false;
                 if(cols<=0||grid==null||grid.length!=cols*cols||walls==null||walls.length!=cols*cols||trail==null||trail.length<cols*cols)return false;
                 if(steps>0 && ms-time<r.minStepMs)return false;
+                int fr=fogRadius(r);
+                if(fr>0)exploredBits(fr); // 旧存档先按当前已刻路径补齐「已探明」位图（docs/75）
                 if(key==KEY_RESTART){ // 重刻（docs/74 v4）：清空整条灵纹回到入口，免费不限次、不计入铭纹长度
                     trailLen=1; position=trail[0];
                     recomputeEyes();
@@ -1056,6 +1110,7 @@ public final class Trial {
                         trail[trailLen++]=p; position=p;
                         feedback=fresh?"符眼 "+next+"/"+rows+" 点亮":"符眼 "+(k+1)+" 已点亮";
                     }
+                    reveal(fr,p);
                     steps++; time=ms; return true;
                 }
                 // 传送阵（docs/67）：踩上 A/B 即跨墙落到另一端，跨墙步与传送各记 1 步，两端都刻入路径
@@ -1075,13 +1130,14 @@ public final class Trial {
                     }
                     if(dest>=0){
                         trail[trailLen++]=p; trail[trailLen++]=dest; position=dest;
+                        reveal(fr,p); reveal(fr,dest);
                         portalFxFrom=p; portalFxTo=dest; portalFxAt=System.nanoTime()/1000000L;
                         feedback="传送 "+portalLetter(pair,endAt)+" → "+portalLetter(pair,endTo);
                         steps+=2; time=ms; return true; // 走进阵 1 步 + 传送 1 步
                     }
-                    trail[trailLen++]=p; position=p; steps++; time=ms; return true; // 未发动：按普通地板刻下
+                    trail[trailLen++]=p; position=p; reveal(fr,p); steps++; time=ms; return true; // 未发动：按普通地板刻下
                 }
-                trail[trailLen++]=p; position=p;
+                trail[trailLen++]=p; position=p; reveal(fr,p);
                 if(cell==GOAL){done=true; feedback="收笔完成";}
                 else if(cell==ICE){ // 冰面滑行（docs/70）：进入后沿当前方向继续滑，停在普通走道或前方不可进
                     boolean slid=false;
@@ -1095,7 +1151,7 @@ public final class Trial {
                         if(gateNeedAt(q)>0)break;       // 封印格前停住（不滑进封印）
                         if(seen(q))break;              // 不滑回旧痕
                         if(trailLen>=trail.length)break;
-                        trail[trailLen++]=q; position=q; steps++; slid=true;
+                        trail[trailLen++]=q; position=q; steps++; slid=true; reveal(fr,q);
                     }
                     feedback=slid?"冰面滑行":"冰面 · 无法滑动";
                 }

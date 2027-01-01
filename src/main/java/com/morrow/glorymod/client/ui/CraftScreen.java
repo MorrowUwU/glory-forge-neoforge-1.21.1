@@ -48,6 +48,8 @@ public final class CraftScreen extends Screen {
     private final Rules r;
     private final Trial t;
     private final long start;
+    /** 灵纹迷宫只保留单一模式（docs/75：11×11 · 永久迷雾 · 逐个显现符眼），统一按最高档读取规则与品质上限（1.00）。 */
+    private static final int RUNE_TIER=2;
     private int difficulty,point=12,slot,x,y,scroll,bw=300;
     private int extraGroups = 0;                                // 锻造追加锤组数（每组额外道具 +extraHits 锤）
     private PartState part;
@@ -241,7 +243,7 @@ public final class CraftScreen extends Screen {
                 ClientWorkbenchUI.hintStatus("! 缺少 抛光粉", true);return;
             }
         }
-        CraftPacket.request(new Request("start",v.kind(),v.part(),item,mode,difficulty,rune?runeSlot:(v.kind().equals("polish")?polishDir:point),slot,0,0,0,
+        CraftPacket.request(new Request("start",v.kind(),v.part(),item,mode,rune?RUNE_TIER:difficulty,rune?runeSlot:(v.kind().equals("polish")?polishDir:point),slot,0,0,0,
                 rune?RunePattern.encode(art):"", (rune||gem)?face:-1, (rune||gem)?posU:.5f, (rune||gem)?posV:.5f,
                 rune?runeSize:(gem?gemSize:1f), gem?GemStyleCatalog.normalizeModel(model):"",
                 mode==4?extraGroups:(v.kind().equals("polish")&&usePowder?1:0)));
@@ -435,6 +437,12 @@ public final class CraftScreen extends Screen {
         };
         int ox=cx-3*s/2, oy=cy-5*s/2;
         for(int yy=0;yy<5;yy++)for(int xx=0;xx<3;xx++)if(p[yy][xx]!=0)g.fill(ox+xx*s,oy+yy*s,ox+(xx+1)*s,oy+(yy+1)*s,color);
+    }
+    /** 静态标签框（与按钮同尺寸外观、不响应点击）：用来显示当前固定模式（docs/75）。 */
+    private void labelBox(GuiGraphics g,int a,int b,int w,String s){
+        g.fill(x+a,y+b,x+a+w,y+b+17,BTN_LINE);
+        g.fill(x+a+1,y+b+1,x+a+w-1,y+b+16,BTN);
+        g.drawCenteredString(font,font.plainSubstrByWidth(s,w-6),x+a+w/2,y+b+5,GOLD);
     }
     /** 复古铜金按钮：铜边 + 深棕底，hover 亮金边/金文字。 */
     private void button(GuiGraphics g,int a,int b,int w,String s,Runnable action){
@@ -1288,7 +1296,7 @@ public final class CraftScreen extends Screen {
         int extra=RuneTuning.extraRuneLevels(allParts);
         text(g,333,lineY,"金纹增幅 +"+extra+" 级",extra>0?GOLD:DIM);lineY+=12;
         // 当前难度上限对应的笔墨需求与成功率预览
-        int previewBase=runeBaseLevel(rune,r.caps[Math.max(0,Math.min(2,difficulty))]);
+        int previewBase=runeBaseLevel(rune,r.caps[RUNE_TIER]);
         int previewLevel=Math.max(1,previewBase+extra);
         int reqInk=RuneTuning.inkGradeForLevel(previewLevel);
         int penCost=RuneTuning.penDurabilityCost(previewLevel);
@@ -1306,8 +1314,9 @@ public final class CraftScreen extends Screen {
         button(g,402,sizeY-3,22,"-",()->adjustRuneSize(-0.1f));
         button(g,428,sizeY-3,22,"+",()->adjustRuneSize(0.1f));
 
-        // 底部：难度与挑战方式
-        button(g,9,252,146,difficultyLabel(),()->difficulty=(difficulty+1)%3);
+        // 底部：挑战方式（docs/75 起灵纹迷宫只保留单一 11×11「永久迷雾 · 逐个显现符眼」模式，不再循环难度）
+        int runeN=Math.clamp(r.runeMazeBase+r.runeMazeStep*RUNE_TIER,5,19);
+        labelBox(g,9,252,146,"灵纹迷宫 "+runeN+"×"+runeN+" · 迷雾");
         button(g,161,252,146,"开始挑战",()->begin(0));
         button(g,313,252,138,"保底跳过 · 固定 "+r.guarantee,()->begin(1));
         button(g,9,274,146,name(r.expert)+" ×1 · "+r.expertQuality,()->begin(2));
@@ -1462,20 +1471,11 @@ public final class CraftScreen extends Screen {
     private static boolean flag(boolean[] a,int i){return a!=null&&i>=0&&i<a.length&&a[i];}
     private static int at(int[] a,int i){return at(a,i,0);}
     private static int at(int[] a,int i,int def){return a!=null&&i>=0&&i<a.length?a[i]:def;}
-    /** 迷雾视野（docs/70）：已刻路径上任意格曼哈顿距离 ≤ radius 的格子可见；未探索区不绘制。 */
+    /** 迷雾视野（docs/75）：按 Trial.explored 位图渲染——曾照亮过的格子永久可见（退一步/重刻都不清除）；未探索区不绘制。 */
     private static boolean[] runeVisible(Trial t,int radius,int n){
         boolean[] vis=new boolean[n*n];
-        int[] tr=t.trail==null?new int[0]:t.trail;
-        int len=Math.min(t.trailLen,tr.length);
-        for(int i=0;i<len;i++){
-            int c=tr[i]; if(c<0||c>=n*n)continue;
-            int cx=c%n, cy=c/n;
-            for(int dy=-radius;dy<=radius;dy++)for(int dx=-radius;dx<=radius;dx++){
-                if(Math.abs(dx)+Math.abs(dy)>radius)continue;
-                int nx=cx+dx, ny=cy+dy;
-                if(nx>=0&&ny>=0&&nx<n&&ny<n)vis[ny*n+nx]=true;
-            }
-        }
+        long[] bits=t.exploredBits(radius);
+        for(int i=0;i<vis.length&&(i>>6)<bits.length;i++)vis[i]=(bits[i>>6]&(1L<<(i&63)))!=0;
         return vis;
     }
     private static float pulse(){
@@ -1658,26 +1658,32 @@ public final class CraftScreen extends Screen {
                     if((w&8)!=0)g.fill(a-1,b-1,a+1,b+cs+1,wallCol);
                 }
                 // 起点 / 出口 / 符眼 / 当前位置
+                // docs/75：顺序模式逐个显现符眼——只画「已点亮 + 下一个」，未轮到的完全不画（runeNumberNextOnly=false 才保留暗点）；
+                // 下一个符眼即使在迷雾里也透雾画出来当目标（已点亮的必然踩过、已在已探明区）。
                 boolean numberNextOnly=flag(r.runeNumberNextOnly,dd);
                 for(int i=0;i<t.grid.length;i++){
-                    if(vis!=null && !vis[i])continue;
                     int k=t.grid[i];
+                    boolean eyeCell=k>=4 && k<Trial.ICE;
+                    boolean nextEye=eyeCell && !t.freeEyeOrder && t.eyeNext(k-4);
+                    boolean hiddenEye=eyeCell && !t.freeEyeOrder && numberNextOnly && !t.eyeLit(k-4) && !nextEye;
+                    if(hiddenEye)continue;
+                    if(vis!=null && !vis[i] && !nextEye)continue;
                     int a=left+i%n*cs, b=top+i/n*cs, cx=a+cs/2, cy=b+cs/2;
                     if(k==2){g.fill(cx-3,cy-3,cx+3,cy+3,GOLD);}
                     else if(k==3){
                         g.fill(cx-6,cy-6,cx+6,cy+6,GOLD);g.fill(cx-4,cy-4,cx+4,cy+4,floorCol);g.fill(cx-2,cy-2,cx+2,cy+2,GOLD);
-                    } else if(k>=4 && k<Trial.ICE){
+                    } else if(eyeCell){
                         int idx=k-4;
-                        boolean lit=t.eyeLit(idx), nextOne=t.eyeNext(idx);
+                        boolean lit=t.eyeLit(idx);
                         int md=Math.min(cs-4,15), h=md/2;
-                        if(numberNextOnly && !t.freeEyeOrder && !lit && !nextOne){
-                            // 只标下一个符眼（docs/70）：未轮到的符眼只画暗色小菱形，不给编号/高亮，需自行探索
+                        if(numberNextOnly && !t.freeEyeOrder && !lit && !nextEye){
+                            // 暗点模式（仅 runeNumberNextOnly=false 时）：未轮到的符眼只画暗色小菱形，不给编号/高亮
                             int s=Math.max(2,md/4);
                             g.fill(cx-s,cy-1,cx+s+1,cy+2,BTN_LINE);
                             g.fill(cx-1,cy-s,cx+2,cy+s+1,BTN_LINE);
                         } else {
-                            g.fill(cx-h,cy-h,cx+h+1,cy+h+1,lit?OK:nextOne?GOLD:BTN_LINE);
-                            if(nextOne){
+                            g.fill(cx-h,cy-h,cx+h+1,cy+h+1,lit?OK:nextEye?GOLD:BTN_LINE);
+                            if(nextEye){
                                 g.fill(cx-h-1,cy-h-1,cx+h+2,cy-h,WHITE);g.fill(cx-h-1,cy+h+1,cx+h+2,cy+h+2,WHITE);
                                 g.fill(cx-h-1,cy-h-1,cx-h,cy+h+2,WHITE);g.fill(cx+h+1,cy-h-1,cx+h+2,cy+h+2,WHITE);
                             }
@@ -1734,7 +1740,7 @@ public final class CraftScreen extends Screen {
                 String extra="";
                 if(iceCount>0)extra+="冰面 "+iceCount+" ";
                 if(gateCount>0)extra+="封印 "+gateCount+" ";
-                if(fog>0)extra+="迷雾 "+fog;
+                if(fog>0)extra+="迷雾 "+fog+"（永久）";
                 if(!extra.isBlank()){text(g,rx,py,extra.trim(),ACCENT);py+=12;}
                 text(g,rx,py,"Z 退一步 · R 重刻 · 不限次",WHITE);py+=12;
                 text(g,rx,py,"亮线是已刻灵纹，不能碰线",DIM);py+=12;
