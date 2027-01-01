@@ -1,0 +1,11 @@
+{
+  "displayName": "宝胚",
+  "tier": 3,
+  "weaponType": "glory_forge:sword",
+  "efficiency": 1.12,
+  "extraBudgetMb": 400,
+  "baseFills": [
+    { "material": "glory_forge:iron", "volumeMb": 800 }
+  ],
+  "description": "自带 800mb 铁底料，工艺 +12%，可额外填充 400mb。"
+}
