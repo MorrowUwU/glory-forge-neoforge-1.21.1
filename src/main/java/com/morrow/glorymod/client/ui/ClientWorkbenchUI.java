@@ -540,7 +540,7 @@ public final class ClientWorkbenchUI {
         private final UIElement root;
         private final WorkbenchSceneEditor editor = new WorkbenchSceneEditor();
         private UIElement leftPanel;
-        private UIElement rightPanel;
+        private UIElement rightPanel, infoCard;
         private UIElement centerPanel;
         private UIElement topBar;
         private final List<Tab> editorTabButtons = new ArrayList<>();
@@ -738,6 +738,7 @@ public final class ClientWorkbenchUI {
         private Map<String, List<String>> lastProblems = Map.of();
         private Label costPreviewLabel;
         private Label stageSummaryLabel, assemblyRangeLabel;
+        private boolean compactRightPanel; // 窗口较矮（小窗 / 高 GUI 缩放）：右栏隐藏重复页面标题与多行成品预估，把高度让给标签页内容
         private Label assemblyFlowLabel;
         private UIElement stageSlotBar;
         private String stageSlotBarKey = "";
@@ -1065,6 +1066,7 @@ public final class ClientWorkbenchUI {
             body.addChild(right);
 
             UIElement infoCard = new UIElement();
+            this.infoCard = infoCard;
             infoCard.layout(l -> {
                 l.widthPercent(100f);
                 l.flexDirection(FlexDirection.COLUMN);
@@ -1446,6 +1448,13 @@ public final class ClientWorkbenchUI {
                 extras.addChild(fixedLabel("PNG 格式 · 建议 64×64 · 不超过 32KB", 12f, COL_DIM));
                 extrasForOrder = extras;
                 box.addChild(extras);
+            }
+            if (stationMode == 1) {
+                // 锻造台「材料」页：把「选择材料」主操作与当前材料提到最上方，只读模板信息排在其后；
+                // 低高度窗口里内容区只有几行高度，主按钮必须不滚动就能看到（此前被模板块挤到折叠线以下）。
+                UIElement[] top = {partMaterialButton, partMaterialInfoLabel, clearFillRow, costPreviewLabel};
+                for (UIElement el : top) box.removeChild(el);
+                for (int i = 0; i < top.length; i++) box.addChildAt(top[i], i);
             }
             for (UIElement child : box.getChildren()) {
                 child.layout(l -> l.flexShrink(0f));
@@ -2374,6 +2383,14 @@ public final class ClientWorkbenchUI {
                     });
                 }
             }
+
+            // 小窗 / 高 GUI 缩放时工作区高度紧张（如 1900×950 窗口 + GUI 缩放 3~4，工作区只剩 ~190 单位）：
+            // 右栏多行「成品预估」+ 重复的「当前页面」标题会把标签页内容区压到几乎为 0（docs/60 之后的反馈）。
+            // 紧凑模式收起这两项（成品预估明细改在「检查」弹窗查看，底部摘要仍显示攻击区间），把高度留给材料/UV 页面。
+            compactRightPanel = h < 380f;
+            if (infoCard != null) infoCard.setDisplay(!compactRightPanel);
+            if (pageTitleLabel != null) pageTitleLabel.setDisplay(!compactRightPanel);
+            if (assemblyRangeLabel != null) assemblyRangeLabel.setDisplay(stationMode == 1 && !compactRightPanel);
         }
 
         private static float clamp(float v, float min, float max) {
@@ -3773,7 +3790,7 @@ public final class ClientWorkbenchUI {
                 assemblyRangeLabel.setDisplay(false);
                 return;
             }
-            assemblyRangeLabel.setDisplay(true);
+            assemblyRangeLabel.setDisplay(!compactRightPanel);
             if (ws == null || ws.parts().isEmpty()) {
                 assemblyRangeLabel.setText(Component.literal("成品预估  尚无部件"));
                 assemblyRangeLabel.textStyle(t -> t.textColor(COL_DIM));
@@ -4055,7 +4072,7 @@ public final class ClientWorkbenchUI {
             } else {
                 box.addChild(fixedLabel("· 顶部「选择蓝图」载入设计；左栏选择部件，中间查看 3D 预览。", 14f, COL_TEXT));
                 box.addChild(fixedLabel("· 右栏「材料」为选中部件设定材料并算消耗；「UV」可调贴图。", 14f, COL_TEXT));
-                box.addChild(fixedLabel("· 预览下方槽位标签可快速选中该槽位部件；右侧卡片显示成品预估。", 14f, COL_TEXT));
+                box.addChild(fixedLabel("· 预览下方槽位标签可快速选中该槽位部件；成品预估见右侧卡片与「检查」弹窗。", 14f, COL_TEXT));
                 box.addChild(fixedLabel("· 底部显示材料填充情况与成品预估。", 14f, COL_TEXT));
                 box.addChild(fixedLabel("· 右下「组装成武器」开始锻造。", 14f, COL_TEXT));
                 box.addChild(fixedLabel("· 结果与失败原因显示在底部状态栏；右上「检查」「记录」随时可查。", 14f, COL_TEXT));
@@ -5507,6 +5524,16 @@ public final class ClientWorkbenchUI {
                     box.addChild(fixedLabel("暂不可用", 13f, COL_DIM));
                 }
             }
+            if (!design) {
+                // 成品预估明细（窗口较矮时右侧信息卡会收起多行预估，这里始终可查）
+                box.addChild(fixedLabel("成品预估", 14f, COL_ACCENT));
+                if (previewWorstStats != null && previewBestStats != null) {
+                    box.addChild(fixedLabel("最差  " + formatRangeLine(previewWorstStats), 15f, COL_TEXT));
+                    box.addChild(fixedLabel("完美  " + formatRangeLine(previewBestStats), 15f, COL_TEXT));
+                } else {
+                    box.addChild(fixedLabel("待填充全部材料后显示", 14f, COL_DIM));
+                }
+            }
             if (!lastProblems.isEmpty()) {
                 List<Map.Entry<String, List<String>>> redEntries = new ArrayList<>();
                 List<Map.Entry<String, List<String>>> yellowEntries = new ArrayList<>();
@@ -5537,7 +5564,7 @@ public final class ClientWorkbenchUI {
                 lines += Math.min(r.issues().size(), 24);
                 if (r.issues().size() > 24) lines++;
             }
-            if (!design) lines += 2;
+            if (!design) lines += 5;
             int redN = 0, yellowN = 0;
             for (List<String> cs : lastProblems.values()) {
                 List<String> codes = displayProblemCodes(cs);
