@@ -199,6 +199,7 @@ public final class CraftScreen extends Screen {
     private boolean gemEditorMode(){return v.kind().equals("gem") && t==null;}
     private boolean polishEditorMode(){return v.kind().equals("polish") && t==null;}
     private boolean polishTrialMode(){return t!=null && t.kind.equals("polish");}
+    private boolean runeTrialMode(){return t!=null && t.kind.equals("rune");}
     private boolean editorMode(){return runeEditorMode()||gemEditorMode()||polishEditorMode();}
     private void begin(int mode){
         boolean rune=v.kind().equals("rune");
@@ -398,7 +399,7 @@ public final class CraftScreen extends Screen {
     private int mx,my;
     @Override public void render(GuiGraphics g,int mouseX,int mouseY,float delta){
         hits.clear();mx=mouseX;my=mouseY;
-        boolean wide=editorMode()||polishTrialMode();
+        boolean wide=editorMode()||polishTrialMode()||runeTrialMode();
         bw=wide?460:300;int bh=wide?306:220;
         x=width/2-bw/2;y=height/2-bh/2;
         // 遮罩 + 暖铜外框 + 深棕面板 + 标题栏（与 FittedDialog/openModal 同一风格）
@@ -1337,7 +1338,8 @@ public final class CraftScreen extends Screen {
 
     private void game(GuiGraphics g){
         if(polishTrialMode()){polishTrial(g);return;}
-        int ms=elapsed();if(t.done){center(g,90,"等待校验…",GOLD);return;}
+        int ms=elapsed();
+        if(t.done){center(g,runeTrialMode()?150:90,"等待校验…",GOLD);return;}
         switch(t.kind){
             case "forge" -> {
                 String phase=(t.extraGroups>0&&t.steps>=t.baseHits)?"追加锤 ":"";
@@ -1348,43 +1350,76 @@ public final class CraftScreen extends Screen {
                 button(g,60,136,180,"锤击  /  空格",()->play(0));center(g,164,"绿色完美 · 铜色良好 · 深红失误",DIM);
             }
             case "rune" -> {
-                // 一笔刻符（docs/59）：n×n 刻盘，起点起笔 → 按 1→2→… 顺序过符眼 → 点全后走进终点收笔；旧痕不可再刻，踩回上一步=回刀。
-                center(g,24,"方向键/WASD · 按 1→"+t.rows+" 顺序过符眼再收笔 · 刻歪 "+t.errors,WHITE);
-                int n=Math.max(1,t.cols), cs=Math.min(15,126/n), size=n*cs;
-                int left=x+150-size/2, top=y+40;
-                g.fill(left-2,top-2,left+size+1,top-1,LINE);g.fill(left-2,top+size,left+size+1,top+size+1,LINE);
-                g.fill(left-2,top-2,left-1,top+size+1,LINE);g.fill(left+size,top-2,left+size+1,top+size+1,LINE);
+                // 灵纹迷宫（docs/59 v2）：墙位掩码迷宫（走廊格 + 墙线），入口在左、出口在右；按 1→N 顺序过符眼再到出口。
+                int n=Math.max(1,t.cols);
+                int cs=Math.min(24,216/n), size=n*cs;
+                int left=x+16+(244-size)/2, top=y+36;
+                int floorCol=0xFF2C2117, wallCol=0xFFB0803C, trailLine=0xFFE7C07A;
+                g.fill(left-5,top-5,left+size+5,top+size+5,0xFF0F0A06);
+                g.fill(left-3,top-3,left+size+3,top+size+3,FRAME);
+                g.fill(left,top,left+size,top+size,floorCol);
+                int[] trail=t.trail==null?new int[0]:t.trail;
+                int trailLen=Math.min(t.trailLen,trail.length);
                 boolean[] used=new boolean[t.grid.length];
-                if(t.trail!=null)for(int i=0;i<Math.min(t.trailLen,t.trail.length);i++)used[t.trail[i]]=true;
+                for(int i=0;i<trailLen;i++)used[trail[i]]=true;
+                // 已刻路径：走廊格提亮 + 中心连线
+                for(int i=0;i<t.grid.length;i++)if(used[i]){
+                    int a=left+i%n*cs, b=top+i/n*cs;
+                    g.fill(a+1,b+1,a+cs-1,b+cs-1,CELL);
+                }
+                int lt=Math.max(3,cs/5);
+                for(int i=1;i<trailLen;i++){
+                    int a=trail[i-1], b=trail[i];
+                    int ax=left+a%n*cs+cs/2, ay=top+a/n*cs+cs/2, bx=left+b%n*cs+cs/2, by=top+b/n*cs+cs/2;
+                    if(ay==by)g.fill(Math.min(ax,bx),ay-lt/2,Math.max(ax,bx)+1,ay-lt/2+lt,trailLine);
+                    else g.fill(ax-lt/2,Math.min(ay,by),ax-lt/2+lt,Math.max(ay,by)+1,trailLine);
+                }
+                // 墙线（每格四面，按位掩码画；相邻格共用墙会叠画一次，同色无碍）
+                if(t.walls!=null)for(int i=0;i<t.grid.length && i<t.walls.length;i++){
+                    int w=t.walls[i]; if(w==0)continue;
+                    int a=left+i%n*cs, b=top+i/n*cs;
+                    if((w&1)!=0)g.fill(a-1,b-1,a+cs+1,b+1,wallCol);
+                    if((w&2)!=0)g.fill(a+cs-1,b-1,a+cs+1,b+cs+1,wallCol);
+                    if((w&4)!=0)g.fill(a-1,b+cs-1,a+cs+1,b+cs+1,wallCol);
+                    if((w&8)!=0)g.fill(a-1,b-1,a+1,b+cs+1,wallCol);
+                }
+                // 起点 / 出口 / 符眼 / 当前位置
                 for(int i=0;i<t.grid.length;i++){
                     int k=t.grid[i];
                     int a=left+i%n*cs, b=top+i/n*cs, cx=a+cs/2, cy=b+cs/2;
-                    if(k==0){ // 障格：深色实心块，棋盘完整可见
-                        g.fill(a,b,a+cs-1,b+cs-1,INPUT);
-                        g.fill(a,b,a+cs-1,b+1,DANGER_DEEP);g.fill(a,b,a+1,b+cs-1,DANGER_DEEP);
-                        continue;
-                    }
-                    g.fill(a,b,a+cs-1,b+cs-1,used[i]?CELL_HOVER:CELL);
-                    if(k==2){ // 起点：金色实心点
-                        g.fill(cx-3,cy-3,cx+3,cy+3,GOLD);
-                    } else if(k==3){ // 终点：金色双圈
-                        g.fill(cx-5,cy-5,cx+5,cy+5,GOLD);g.fill(cx-3,cy-3,cx+3,cy+3,PANEL);g.fill(cx-1,cy-1,cx+1,cy+1,GOLD);
-                    } else if(k>=4){ // 符眼：格面填色 + 数字 1..N；绿=已点亮，金=下一个，铜=未到
-                        int idx=k-4;
-                        boolean lit=idx<t.next, nextOne=idx==t.next;
-                        g.fill(a+1,b+1,a+cs-1,b+cs-1,lit?OK:nextOne?GOLD:BTN_LINE);
-                        runeDigit(g,idx+1,cx,cy,cs>=14?2:1,PANEL);
+                    if(k==2){g.fill(cx-3,cy-3,cx+3,cy+3,GOLD);}
+                    else if(k==3){
+                        g.fill(cx-6,cy-6,cx+6,cy+6,GOLD);g.fill(cx-4,cy-4,cx+4,cy+4,floorCol);g.fill(cx-2,cy-2,cx+2,cy+2,GOLD);
+                    } else if(k>=4){
+                        int idx=k-4;boolean lit=idx<t.next,nextOne=idx==t.next;
+                        int md=Math.min(cs-4,15), h=md/2;
+                        g.fill(cx-h,cy-h,cx+h+1,cy+h+1,lit?OK:nextOne?GOLD:BTN_LINE);
                         if(nextOne){
-                            g.fill(a,b,a+cs-1,b+1,WHITE);g.fill(a,b+cs-2,a+cs-1,b+cs-1,WHITE);
-                            g.fill(a,b,a+1,b+cs-1,WHITE);g.fill(a+cs-2,b,a+cs-1,b+cs-1,WHITE);
+                            g.fill(cx-h-1,cy-h-1,cx+h+2,cy-h,WHITE);g.fill(cx-h-1,cy+h+1,cx+h+2,cy+h+2,WHITE);
+                            g.fill(cx-h-1,cy-h-1,cx-h,cy+h+2,WHITE);g.fill(cx+h+1,cy-h-1,cx+h+2,cy+h+2,WHITE);
                         }
+                        runeDigit(g,idx+1,cx,cy,md>=11?2:1,PANEL);
                     }
                     if(i==t.position){
-                        g.fill(a,b,a+cs-1,b+1,WHITE);g.fill(a,b+cs-2,a+cs-1,b+cs-1,WHITE);
-                        g.fill(a,b,a+1,b+cs-1,WHITE);g.fill(a+cs-2,b,a+cs-1,b+cs-1,WHITE);
+                        g.fill(a,b,a+cs-1,b+2,WHITE);g.fill(a,b+cs-3,a+cs-1,b+cs-1,WHITE);
+                        g.fill(a,b,a+2,b+cs-1,WHITE);g.fill(a+cs-3,b,a+cs-1,b+cs-1,WHITE);
                     }
                 }
-                center(g,174,"符眼 "+t.next+"/"+t.rows+" · 步数 "+t.steps+" / 标准 "+t.par+" · "+t.feedback,ACCENT);
+                // 右侧信息栏
+                int rx=x+262;
+                text(g,rx,34,"灵纹迷宫",GOLD);
+                text(g,rx,52,"方向键 / WASD 移动",WHITE);
+                text(g,rx,66,"按 1→"+t.rows+" 顺序经过符眼，",WHITE);
+                text(g,rx,78,"点全符眼后再走到出口",WHITE);
+                text(g,rx,104,"符眼  "+t.next+" / "+t.rows,t.next>=t.rows?OK:GOLD);
+                text(g,rx,120,"步数  "+t.steps+" / 标准 "+t.par,WHITE);
+                text(g,rx,136,"刻歪  "+t.errors,t.errors==0?WHITE:GOLD);
+                text(g,rx,160,"回刀：踩回上一步可撤销",DIM);
+                text(g,rx,172,"亮线是已刻路径，旧痕不可再走",DIM);
+                text(g,rx,184,"撞墙 / 乱序 / 提前到出口 = 刻歪",DIM);
+                if(!t.feedback.isEmpty())text(g,rx,208,"· "+t.feedback,ACCENT);
+                button(g,16,276,208,"放弃并重选",this::reset);button(g,236,276,208,"保存并返回",this::onClose);
+                return;
             }
         }
         button(g,10,194,126,"放弃并重选",this::reset);button(g,143,194,146,"保存并返回",this::onClose);

@@ -54,6 +54,7 @@ class CraftTrialTest {
         t.goal = 0;
         for (int i = 0; i < grid.length; i++) if (grid[i] == 3) t.goal = i;
         t.grid = grid;
+        t.walls = new int[cols * cols];
         t.position = 0;
         t.next = 0;
         t.errors = 0;
@@ -75,17 +76,15 @@ class CraftTrialTest {
                 Trial a = trial("rune", d, seed, r);
                 Trial b = trial("rune", d, seed, r);
                 check(Arrays.equals(a.grid, b.grid), "same seed -> same board");
-                assertEquals(7 + d, a.cols, "board size follows difficulty");
+                assertEquals(9 + 2 * d, a.cols, "maze size follows difficulty");
                 assertEquals(3 + d, a.rows, "eye count follows difficulty");
-                assertTrue(a.par >= a.rows + 2, "par leaves room for every eye");
-                assertTrue(a.par <= Math.round(2.6f * a.cols) + 8, "par stays near target length: " + a.par);
-                int walls = 0, eyes = 0;
+                assertTrue(a.par >= Math.round(r.runePathMin * a.cols) && a.par <= Math.round(r.runePathMax * a.cols),
+                        "par within target range: " + a.par);
+                int eyes = 0;
                 for (int cell : a.grid) {
-                    if (cell == 0) walls++;
-                    else if (cell >= 4) eyes++;
+                    check(cell != 0, "maze cells are corridors, not holes");
+                    if (cell >= 4) eyes++;
                 }
-                assertEquals(Math.round(a.cols * a.cols * (r.runeObstacleBase + r.runeObstacleStep * d)), walls,
-                        "obstacle cells are actually placed off the witness path");
                 assertEquals(3 + d, eyes, "every eye is placed once");
 
                 solve(a, r);
@@ -262,39 +261,75 @@ class CraftTrialTest {
         check(t.done && t.errors == 0, "goal completes after crossing the lit eye again");
     }
 
-    private static boolean onBorder(int cell, int n) {
-        int x = cell % n, y = cell / n;
-        return x == 0 || y == 0 || x == n - 1 || y == n - 1;
-    }
-
     @Test
     void runeBoardInvariantsHoldAcrossSeeds() {
         Rules r = new Rules();
+        int[] dx = {0, 1, 0, -1}, dy = {-1, 0, 1, 0};
         for (int d = 0; d < 3; d++) {
-            int n = 7 + d, eyes = 3 + d;
+            int n = 9 + 2 * d, eyes = 3 + d;
+            int minLen = Math.round(r.runePathMin * n), maxLen = Math.round(r.runePathMax * n);
             for (int seed = 0; seed < 120; seed++) {
                 Trial t = trial("rune", d, seed, r);
+                assertEquals(n, t.cols, "maze size follows difficulty");
                 assertEquals(n * n, t.grid.length, "grid is n*n");
-                int start = -1, goal = -1, walls = 0, eyeCells = 0;
-                int[] eyePos = new int[eyes];
-                Arrays.fill(eyePos, -1);
+                check(t.walls != null && t.walls.length == n * n, "wall masks allocated");
+                int start = -1, goal = -1, eyeCells = 0;
                 for (int i = 0; i < t.grid.length; i++) {
                     int c = t.grid[i];
-                    if (c == 0) walls++;
-                    else if (c == 2) start = i;
+                    check(c != 0, "maze cells are corridors, not holes");
+                    if (c == 2) start = i;
                     else if (c == 3) goal = i;
                     else if (c >= 4) {
-                        int k = c - 4;
-                        check(k < eyes, "eye index in range");
-                        eyePos[k] = i;
+                        check(c - 4 < eyes, "eye index in range");
                         eyeCells++;
                     }
                 }
                 check(start >= 0 && goal >= 0 && start != goal, "single start and goal");
                 assertEquals(eyes, eyeCells, "all eyes present");
-                assertEquals(Math.round(n * n * (r.runeObstacleBase + r.runeObstacleStep * d)), walls, "obstacle count");
-                check(onBorder(start, n) && onBorder(goal, n), "start/goal on border");
-                check(Math.abs(start % n - goal % n) + Math.abs(start / n - goal / n) >= n, "ends far apart");
+                check(start % n == 0 && goal % n == n - 1, "entrance on left border and exit on right border");
+                check((t.walls[start] & 8) == 0, "outer wall opened at entrance");
+                check((t.walls[goal] & 2) == 0, "outer wall opened at exit");
+                // 墙对称性 + 边界开口规则：两侧同墙；除入口西、出口东外边界全封死
+                for (int c = 0; c < n; c++) {
+                    for (int row = 0; row < n; row++) {
+                        int cell = row * n + c;
+                        int w = t.walls[cell];
+                        for (int dir = 0; dir < 4; dir++) {
+                            int nc = c + dx[dir], nr = row + dy[dir];
+                            boolean has = (w & (1 << dir)) != 0;
+                            if (nc < 0 || nr < 0 || nc >= n || nr >= n) {
+                                boolean opening = (cell == start && dir == 3) || (cell == goal && dir == 1);
+                                assertEquals(!opening, has, "outer wall matches opening rules at cell " + cell);
+                            } else {
+                                int nb = nr * n + nc;
+                                boolean back = (t.walls[nb] & (1 << ((dir + 2) & 3))) != 0;
+                                assertEquals(has, back, "wall symmetry between " + cell + " and " + nb);
+                            }
+                        }
+                    }
+                }
+                // 连通性：按墙通行从入口 BFS 能走到所有格
+                boolean[] reach = new boolean[n * n];
+                int[] q = new int[n * n];
+                int qh = 0, qt = 0;
+                q[qt++] = start;
+                reach[start] = true;
+                while (qh < qt) {
+                    int cur = q[qh++];
+                    int cx = cur % n, cy = cur / n;
+                    for (int dir = 0; dir < 4; dir++) {
+                        if ((t.walls[cur] & (1 << dir)) != 0) continue;
+                        int nx = cx + dx[dir], ny = cy + dy[dir];
+                        if (nx < 0 || ny < 0 || nx >= n || ny >= n) continue;
+                        int nb = ny * n + nx;
+                        if (!reach[nb]) {
+                            reach[nb] = true;
+                            q[qt++] = nb;
+                        }
+                    }
+                }
+                assertEquals(n * n, qt, "every cell reachable from entrance");
+                // 解路径：简单、正交、不穿墙、按编号顺序过符眼，par 在目标区间
                 int[] path = t.solution;
                 check(path != null && path.length == t.par + 1, "solution length matches par");
                 check(path[0] == start && path[path.length - 1] == goal, "solution spans start..goal");
@@ -304,11 +339,12 @@ class CraftTrialTest {
                     int cell = path[i];
                     check(cell >= 0 && cell < n * n && !used[cell], "solution is a simple path");
                     used[cell] = true;
-                    check(t.grid[cell] != 0, "solution avoids walls");
                     if (i > 0) {
                         int a = path[i - 1];
-                        check(Math.abs(a % n - cell % n) + Math.abs(a / n - cell / n) == 1,
-                                "solution steps are orthogonal");
+                        int ac = a % n, ar = a / n, cc = cell % n, cr = cell / n;
+                        check(Math.abs(cc - ac) + Math.abs(cr - ar) == 1, "solution steps are orthogonal");
+                        int dir = cr < ar ? 0 : cr > ar ? 2 : cc > ac ? 1 : 3;
+                        check((t.walls[a] & (1 << dir)) == 0, "solution does not cross walls");
                     }
                     if (t.grid[cell] >= 4) {
                         assertEquals(4 + seenEyes, t.grid[cell], "eyes appear in numbering order along the solution");
@@ -316,8 +352,7 @@ class CraftTrialTest {
                     }
                 }
                 assertEquals(eyes, seenEyes, "solution passes every eye");
-                check(t.par >= n, "par at least start-goal lower bound");
-                check(t.par <= Math.round(2.6f * n) + 8, "par near target: " + t.par);
+                check(t.par >= minLen && t.par <= maxLen, "par in target range [" + minLen + "," + maxLen + "]: " + t.par);
             }
         }
     }
@@ -383,7 +418,8 @@ class CraftTrialTest {
         assertNull(gem.grid, "gem no longer builds a carve board");
         assertFalse(gem.accept(0, 100, r), "gem rejects carve movement input");
         Trial rune = new Trial("rune", "blade", "", 0, 0, 0, 7L, 10, 1, false, r);
-        assertTrue(rune.grid != null && rune.grid.length == rune.cols * rune.cols, "rune builds its carve board");
+        assertTrue(rune.grid != null && rune.grid.length == rune.cols * rune.cols, "rune builds its maze grid");
+        assertTrue(rune.walls != null && rune.walls.length == rune.cols * rune.cols, "rune builds wall masks");
     }
 
     @Test

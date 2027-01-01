@@ -20,7 +20,7 @@ public final class TrialChecks {
         Rules r=new Rules();
         for(int d=0;d<3;d++)for(int seed=0;seed<256;seed++){
             Trial a=trial("rune",d,seed,r),b=trial("rune",d,seed,r);
-            check(Arrays.equals(a.grid,b.grid)&&a.cols==7+d&&a.rows==3+d&&a.par>=a.rows+2);solve(a,r);solve(b,r);
+            check(Arrays.equals(a.grid,b.grid)&&Arrays.equals(a.walls,b.walls)&&a.cols==9+2*d&&a.rows==3+d&&a.par>=Math.round(r.runePathMin*a.cols)&&a.par<=Math.round(r.runePathMax*a.cols));solve(a,r);solve(b,r);
             Trial hammer=trial("forge",d,seed,r);
             for(int i=0;i<10;i++){
                 int ms=hammer.time+200;

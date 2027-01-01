@@ -34,6 +34,8 @@ public final class Trial {
     public transient int[] solution=new int[0];
     public float sum,baseSum,extraSum;
     public int[] grid;
+    /** 灵纹迷宫墙位掩码：walls[cell] 的 bit d（1<<d, 0=N,1=E,2=S,3=W）为 1 表示该方向有墙；仅 rune 试炼使用。 */
+    public int[] walls=new int[0];
     public String feedback="";
     /** 兼容旧调用：hits 视为总锤数（基础锤），无复杂度与追加锤。 */
     public Trial(String kind,String part,String item,int difficulty,int point,int slot,long seed,int hits,int level,boolean extra,Rules r){
@@ -50,126 +52,144 @@ public final class Trial {
         if(kind.equals("rune")) carve(r);
     }
 
-    // ---------- 铭文 · 一笔刻符（docs/59） ----------
-    // 刻盘编码：0=障格，1=走道，2=起点，3=终点，4+k=第 k 个符眼。玩家从起点起笔，
-    // 只能四方向走到未刻过的走道；可按顺序经过的符眼点亮、点全后走进终点收笔；踩回上一步=回刀（撤销，计步不计错）。
-    private static final int WALL=0, OPEN=1, START=2, GOAL=3, EYE=4;
+    // ---------- 铭文 · 灵纹迷宫（docs/59 v2） ----------
+    // 每格四面墙位掩码：bit d（1<<d）为 1 表示方向 d 有墙，方向 0=北,1=东,2=南,3=西。
+    // grid 仍用：1=走道，2=起点（入口），3=终点（出口），4+k=第 k 个符眼；所有格都是可走格，通行只看墙。
+    // 玩家从入口起笔，四方向走到相邻无墙格；按 1→2→… 顺序经过符眼，点全后走进出口收笔；旧痕不可再踩，踩回上一步=回刀。
+    private static final int OPEN=1, START=2, GOAL=3, EYE=4;
+    private static final int WALL_E=1<<1, WALL_W=1<<3;
     private static final int[] DX={0,1,0,-1}, DY={-1,0,1,0};
-    private static final int CARVE_ATTEMPTS=8, CARVE_BUDGET=60000;
+    private static final int MAZE_ATTEMPTS=32;
 
-        /**
-     * 生成一张「起笔 → 按序点全符眼 → 收笔」必然有解的刻盘：
-     * 1) 两端各取一条边界上的起终点；2) 用定长 DFS 找一条长度约 2.6n 的简单路径（先保证能走通，步数可控）；
-     * 3) 符眼按路径顺序均匀地摆在路径上；4) 障格只摆在路径之外的格子里。路径始终保留，所以一定有解。
+    /**
+     * 生成灵纹迷宫（docs/59 v2）：
+     * 1) 随机回溯（DFS）生成完美迷宫（n=9/11/13，全格连通、无环）；
+     * 2) 按 runeBraid 比例编织死胡同（打通一堵内墙）形成回路，减少“进死路”回退成本；
+     * 3) 入口在左边界随机行、出口在右边界随机行，边界留缺口；
+     * 4) BFS 最短路要求长度落在 [runePathMin×n, runePathMax×n]，不满足就换种子重试（最多 24 次）；
+     * 5) 符眼沿最短路等距摆放，par=最短路步数（点全符眼后再到出口的最短步数就是它）。
      */
     private void carve(Rules rules){
-        int n=7+Math.clamp(difficulty,0,2);
-        int eyes=3+Math.clamp(difficulty,0,2);
-        int obstacles=(int)Math.round(n*n*(rules.runeObstacleBase+rules.runeObstacleStep*Math.clamp(difficulty,0,2)));
+        int diff=Math.clamp(difficulty,0,2);
+        int n=9+2*diff;
+        int eyes=3+diff;
+        float braid=Math.max(0f,Math.min(1f,rules.runeBraidBase+rules.runeBraidStep*diff));
+        int minLen=Math.round(rules.runePathMin*n), maxLen=Math.round(rules.runePathMax*n);
         Random rnd=new Random(seed^0x9E3779B97F4A7C15L);
-        int[] ends=pickEnds(n,rnd);
-        int[] path=null;
-        for(int attempt=0;attempt<CARVE_ATTEMPTS && path==null;attempt++){
-            if(attempt>0)ends=pickEnds(n,rnd);
-            // 起终点每次重选后都要重算曼哈顿距离：网格是二分图，路径步数必须与它同奇偶，否则必然搜不到
-            int lb=Math.abs(ends[0]%n-ends[1]%n)+Math.abs(ends[0]/n-ends[1]/n);
-            int steps=Math.round(2.6f*n)+(attempt&1);
-            if(((steps-lb)&1)!=0)steps++;
-            steps=Math.max(lb,Math.min(n*n-1,steps));
-            path=findPath(n,ends[0],ends[1],steps,rnd,CARVE_BUDGET);
+        int[] chosenWalls=null, chosenPath=null; int chosenStart=0, chosenGoal=0;
+        for(int attempt=0;attempt<MAZE_ATTEMPTS;attempt++){
+            int[] walls=perfectMaze(n,rnd);
+            braidMaze(walls,n,braid,rnd);
+            int sr=rnd.nextInt(n), gr=rnd.nextInt(n);
+            if(sr==gr)gr=(gr+1)%n;
+            int s=sr*n, g=gr*n+n-1;
+            walls[s]&=~WALL_W; // 左侧入口缺口
+            walls[g]&=~WALL_E; // 右侧出口缺口
+            int[] path=bfsPath(walls,n,s,g);
+            if(path==null)continue;
+            if(chosenPath==null){chosenWalls=walls;chosenPath=path;chosenStart=s;chosenGoal=g;}
+            int len=path.length-1;
+            if(len>=minLen && len<=maxLen){chosenWalls=walls;chosenPath=path;chosenStart=s;chosenGoal=g;break;}
         }
-        if(path==null){ // 兜底：最短路必然存在且一定可走通
-            ends=pickEnds(n,rnd);
-            path=shortestPath(n,ends[0],ends[1]);
+        if(chosenPath==null){ // 理论兜底：一条横穿走廊
+            int total=n*n; int[] walls=new int[total]; Arrays.fill(walls,0b1111);
+            for(int c=0;c<n-1;c++){walls[c]&=~WALL_E;walls[c+1]&=~WALL_W;}
+            walls[0]&=~WALL_W; walls[n-1]&=~WALL_E;
+            chosenWalls=walls; chosenStart=0; chosenGoal=n-1;
+            chosenPath=new int[n]; for(int i=0;i<n;i++)chosenPath[i]=i;
         }
-        int steps=path.length-1;
+        int steps=chosenPath.length-1;
         int[] eyeCells=new int[eyes];
         int prev=0;
         for(int k=0;k<eyes;k++){
             int idx=Math.round((k+1)*(float)steps/(eyes+1));
             idx=Math.max(prev+1,Math.min(steps-1-(eyes-1-k),idx));
-            eyeCells[k]=path[idx]; prev=idx;
+            eyeCells[k]=chosenPath[idx]; prev=idx;
         }
-        buildBoard(n,ends[0],ends[1],eyeCells,path,obstacles,rnd);
+        buildBoard(n,chosenStart,chosenGoal,eyeCells,chosenWalls,chosenPath);
     }
 
-    /** 起终点取在两条相对边界上，曼哈顿距离不少于边长。 */
-    private static int[] pickEnds(int n,Random rnd){
-        for(int tries=0;tries<64;tries++){
-            int s=borderCell(n,rnd), g=borderCell(n,rnd);
-            if(s!=g && Math.abs(s%n-g%n)+Math.abs(s/n-g/n)>=n)return new int[]{s,g};
-        }
-        return new int[]{0,n*n-1};
-    }
-    private static int borderCell(int n,Random rnd){
-        int side=rnd.nextInt(4), k=rnd.nextInt(n);
-        return switch(side){case 0->k;case 1->(n-1)*n+k;case 2->k*n;default->k*n+n-1;};
-    }
-
-    /** 定长简单路径：恰好走 steps 步从 start 到 goal；剪枝 = 已走步数 + 曼哈顿距离(当前, 终点) > steps。 */
-    private static int[] findPath(int n,int start,int goal,int steps,Random rnd,int budget){
-        boolean[] used=new boolean[n*n];
-        int[] path=new int[steps+1];
-        used[start]=true; path[0]=start;
-        int[] left={budget};
-        int len=dfsPath(n,start,goal,steps,0,used,path,left,rnd);
-        return len<0?null:path;
-    }
-    private static int dfsPath(int n,int cur,int goal,int steps,int d,boolean[] used,int[] path,int[] left,Random rnd){
-        if(--left[0]<=0)return -1;
-        if(d==steps)return cur==goal?d:-1;
-        int c=cur%n, r=cur/n;
-        if(d+Math.abs(c-goal%n)+Math.abs(r-goal/n)>steps)return -1;
-        int[] cand=new int[4]; int cnt=0;
-        for(int k=0;k<4;k++){
-            int nc=c+DX[k], nr=r+DY[k];
-            if(nc<0||nr<0||nc>=n||nr>=n)continue;
-            int nb=nr*n+nc;
-            if(used[nb])continue;
-            if(nb==goal && d+1<steps)continue;
-            cand[cnt++]=nb;
-        }
-        for(int i=cnt-1;i>0;i--){int j=rnd.nextInt(i+1);int t=cand[i];cand[i]=cand[j];cand[j]=t;}
-        for(int i=0;i<cnt;i++){
-            int nb=cand[i]; used[nb]=true; path[d+1]=nb;
-            int res=dfsPath(n,nb,goal,steps,d+1,used,path,left,rnd);
-            if(res>=0)return res;
-            used[nb]=false;
-        }
-        return -1;
-    }
-
-    /** 兜底最短路（BFS），只在定长搜索全部失败时使用。 */
-    private static int[] shortestPath(int n,int start,int goal){
-        int total=n*n; int[] prev=new int[total]; Arrays.fill(prev,-1); prev[start]=start;
-        ArrayDeque<Integer> q=new ArrayDeque<>(); q.add(start);
-        while(!q.isEmpty()){
-            int cur=q.poll(); if(cur==goal)break;
-            int c=cur%n, r=cur/n;
-            for(int k=0;k<4;k++){
-                int nc=c+DX[k], nr=r+DY[k];
+    /** 随机回溯（迭代版）生成完美迷宫：每个格四面初始有墙，向未访问邻居凿通。 */
+    private static int[] perfectMaze(int n,Random rnd){
+        int total=n*n;
+        int[] walls=new int[total]; Arrays.fill(walls,0b1111);
+        boolean[] seen=new boolean[total];
+        int[] stack=new int[total]; int sp=0;
+        int start=rnd.nextInt(total); seen[start]=true; stack[sp++]=start;
+        int[] cand=new int[4];
+        while(sp>0){
+            int cur=stack[sp-1]; int c=cur%n, r=cur/n; int cnt=0;
+            for(int d=0;d<4;d++){
+                int nc=c+DX[d], nr=r+DY[d];
                 if(nc<0||nr<0||nc>=n||nr>=n)continue;
-                int nb=nr*n+nc; if(prev[nb]!=-1)continue;
-                prev[nb]=cur; q.add(nb);
+                int nb=nr*n+nc;
+                if(seen[nb])continue;
+                cand[cnt++]=d;
+            }
+            if(cnt==0){sp--;continue;}
+            int d=cand[rnd.nextInt(cnt)];
+            int nb=(r+DY[d])*n+(c+DX[d]);
+            walls[cur]&=~(1<<d);
+            walls[nb]&=~(1<<((d+2)&3));
+            seen[nb]=true; stack[sp++]=nb;
+        }
+        return walls;
+    }
+
+    /** 编织：按比例把死胡同（恰好 3 面墙）的一堵内墙打通，制造回路，减少回退成本。 */
+    private static void braidMaze(int[] walls,int n,float ratio,Random rnd){
+        if(ratio<=0f)return;
+        int total=n*n;
+        int[] dead=new int[total]; int cnt=0;
+        for(int c=0;c<total;c++)if(Integer.bitCount(walls[c])==3)dead[cnt++]=c;
+        for(int i=cnt-1;i>0;i--){int j=rnd.nextInt(i+1);int t=dead[i];dead[i]=dead[j];dead[j]=t;}
+        for(int i=0;i<cnt;i++){
+            if(rnd.nextFloat()>ratio)continue;
+            int cur=dead[i]; int c=cur%n, r=cur/n;
+            int[] opts=new int[4]; int oc=0;
+            for(int d=0;d<4;d++){
+                if((walls[cur]&(1<<d))==0)continue;
+                int nc=c+DX[d], nr=r+DY[d];
+                if(nc<0||nr<0||nc>=n||nr>=n)continue;
+                opts[oc++]=d;
+            }
+            if(oc==0)continue;
+            int d=opts[rnd.nextInt(oc)];
+            int nb=(r+DY[d])*n+(c+DX[d]);
+            walls[cur]&=~(1<<d);
+            walls[nb]&=~(1<<((d+2)&3));
+        }
+    }
+
+    /** 最短路（BFS）：按墙通行，返回 start→goal 的格下标序列；不连通返回 null。 */
+    private static int[] bfsPath(int[] walls,int n,int start,int goal){
+        int total=n*n; int[] prev=new int[total]; Arrays.fill(prev,-1); prev[start]=start;
+        int[] q=new int[total]; int qh=0,qt=0; q[qt++]=start;
+        while(qh<qt){
+            int cur=q[qh++]; if(cur==goal)break;
+            int c=cur%n, r=cur/n;
+            for(int d=0;d<4;d++){
+                if((walls[cur]&(1<<d))!=0)continue;
+                int nc=c+DX[d], nr=r+DY[d];
+                if(nc<0||nr<0||nc>=n||nr>=n)continue;
+                int nb=nr*n+nc;
+                if(prev[nb]!=-1)continue;
+                prev[nb]=cur; q[qt++]=nb;
             }
         }
+        if(prev[goal]==-1)return null;
         int len=1; for(int cur=goal;cur!=start;cur=prev[cur])len++;
         int[] path=new int[len]; int cur=goal;
         for(int i=len-1;i>=0;i--){path[i]=cur;cur=prev[cur];}
         return path;
     }
 
-    private void buildBoard(int n,int start,int goalCell,int[] eyeCells,int[] path,int obstacles,Random rnd){
+    private void buildBoard(int n,int start,int goalCell,int[] eyeCells,int[] walls,int[] path){
         int total=n*n;
-        boolean[] onPath=new boolean[total];
-        for(int p:path)onPath[p]=true;
         grid=new int[total]; Arrays.fill(grid,OPEN);
-        int[] cand=new int[total]; int cnt=0;
-        for(int c=0;c<total;c++)if(!onPath[c])cand[cnt++]=c;
-        for(int i=cnt-1;i>0;i--){int j=rnd.nextInt(i+1);int t=cand[i];cand[i]=cand[j];cand[j]=t;}
-        for(int i=0,placed=0;i<cnt && placed<obstacles;i++){grid[cand[i]]=WALL;placed++;}
         for(int k=0;k<eyeCells.length;k++)grid[eyeCells[k]]=EYE+k;
         grid[start]=START; grid[goalCell]=GOAL;
+        this.walls=walls;
         cols=n; rows=eyeCells.length; par=path.length-1; goal=goalCell; position=start;
         solution=path.clone();
         trail=new int[total]; trail[0]=start; trailLen=1;
@@ -280,12 +300,12 @@ private boolean seen(int cell){for(int i=0;i<trailLen;i++)if(trail[i]==cell)retu
             }
             case "rune" -> {
                 if(key<0||key>3)return false;
-                if(cols<=0||grid==null||grid.length!=cols*cols||trail==null||trail.length<cols*cols)return false;
+                if(cols<=0||grid==null||grid.length!=cols*cols||walls==null||walls.length!=cols*cols||trail==null||trail.length<cols*cols)return false;
                 if(steps>0 && ms-time<r.minStepMs)return false;
+                if((walls[position]&(1<<key))!=0){errors++;feedback="刻歪 · 撞墙";steps++;time=ms;return true;}
                 int c=position%cols+DX[key], rw=position/cols+DY[key];
                 if(c<0||rw<0||c>=cols||rw>=cols){errors++;feedback="刻歪 · 边界";steps++;time=ms;return true;}
                 int p=rw*cols+c, cell=grid[p];
-                if(cell==WALL){errors++;feedback="刻歪 · 障格";steps++;time=ms;return true;}
                 if(cell==GOAL && next<rows){errors++;feedback="符眼未点全 "+next+"/"+rows;steps++;time=ms;return true;}
                 int prev=trailLen>=2?trail[trailLen-2]:-1;
                 if(p==prev){trailLen--;position=p;feedback="回刀";steps++;time=ms;return true;}
@@ -331,7 +351,7 @@ private boolean seen(int cell){for(int i=0;i<trailLen;i++)if(trail[i]==cell)retu
         if(kind.equals("polish")) return polishQuality(r);
         float raw=switch(kind){
             case "rune" -> {
-                // 一笔刻符：刻歪按 wallPenalty 扣；步数超过「标准步数 + 15% 容差」的部分按 slowPenalty 折算（与时间无关）
+                // 灵纹迷宫：刻歪按 wallPenalty 扣；步数超过「标准步数 + 15% 容差」的部分按 slowPenalty 折算（与时间无关）
                 int slack=Math.round(par*Math.max(0f,r.runeSlack));
                 int extra=Math.max(0,steps-par-slack);
                 yield 1-errors*r.wallPenalty-(par<=0?0f:(extra/(float)par)*r.slowPenalty);
