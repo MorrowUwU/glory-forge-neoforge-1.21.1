@@ -36,6 +36,14 @@ public final class Trial {
     public int[] grid;
     /** 灵纹迷宫墙位掩码：walls[cell] 的 bit d（1<<d, 0=N,1=E,2=S,3=W）为 1 表示该方向有墙；仅 rune 试炼使用。 */
     public int[] walls=new int[0];
+    /** 灵纹迷宫传送阵（docs/60）：portals[2p]=A 端、portals[2p+1]=B 端（格下标）；portalOneWay[p]=true 时只在 A 端触发（A→B）； */
+    public int[] portals=new int[0];
+    public boolean[] portalOneWay=new boolean[0];
+    /** true 时符眼全部点亮前传送阵不激活（踩上去按普通地板处理，且照常刻入路径）。 */
+    public boolean portalLock;
+    /** 客户端「传送光弧」提示（transient，不参与存读档）：最近一次传送的发出端/落点与发生时刻（nanoTime 毫秒）。 */
+    public transient int portalFxFrom,portalFxTo;
+    public transient long portalFxAt;
     public String feedback="";
     /** 兼容旧调用：hits 视为总锤数（基础锤），无复杂度与追加锤。 */
     public Trial(String kind,String part,String item,int difficulty,int point,int slot,long seed,int hits,int level,boolean extra,Rules r){
@@ -52,22 +60,33 @@ public final class Trial {
         if(kind.equals("rune")) carve(r);
     }
 
-    // ---------- 铭文 · 灵纹迷宫（docs/59 v2） ----------
+    // ---------- 铭文 · 灵纹迷宫（docs/59 v2 + docs/60 传送阵） ----------
     // 每格四面墙位掩码：bit d（1<<d）为 1 表示方向 d 有墙，方向 0=北,1=东,2=南,3=西。
     // grid 仍用：1=走道，2=起点（入口），3=终点（出口），4+k=第 k 个符眼；所有格都是可走格，通行只看墙。
     // 玩家从入口起笔，四方向走到相邻无墙格；按 1→2→… 顺序经过符眼，点全后走进出口收笔；旧痕不可再踩，踩回上一步=回刀。
+    // 传送阵（docs/60）：portals[2p]=A 端、portals[2p+1]=B 端；踩上即跨墙落到另一端，走进阵 1 步 + 传送 1 步，两端都刻入路径
+    // （旧痕不可再入 → 每对天然一局一次）；单向对只在 A 端触发；portalLock 时符眼全亮前不激活；落点已是旧痕则不发动。
     private static final int OPEN=1, START=2, GOAL=3, EYE=4;
     private static final int WALL_E=1<<1, WALL_W=1<<3;
     private static final int[] DX={0,1,0,-1}, DY={-1,0,1,0};
-    private static final int MAZE_ATTEMPTS=32;
+    private static final int MAZE_ATTEMPTS=48;
+    private static final int START_PAIRS=10;
+    /** 回刀键（Trial.accept 的 key=KEY_UNDO）：撤销最后一步；若最后一步是传送则连 A、B 两端一起撤回。 */
+    public static final int KEY_UNDO=4;
+
+    /** 一次成功生成的盘面数据：path 为见证路径（含传送跳跃：相邻两项可不相邻，对应一次传送），eyeIdx 为符眼在 path 中的下标。 */
+    private record Carved(int[] walls,int start,int goal,int[] path,int par,int[] portals,boolean[] oneWay,boolean lock,int[] eyeIdx){}
 
     /**
-     * 生成灵纹迷宫（docs/59 v2）：
-     * 1) 随机回溯（DFS）生成完美迷宫（n=9/11/13，全格连通、无环）；
-     * 2) 按 runeBraid 比例编织死胡同（打通一堵内墙）形成回路，减少“进死路”回退成本；
-     * 3) 入口在左边界随机行、出口在右边界随机行，边界留缺口；
-     * 4) BFS 最短路要求长度落在 [runePathMin×n, runePathMax×n]，不满足就换种子重试（最多 24 次）；
-     * 5) 符眼沿最短路等距摆放，par=最短路步数（点全符眼后再到出口的最短步数就是它）。
+     * 生成灵纹迷宫（docs/59 v2 + docs/60）：
+     * 1) 随机回溯（DFS）生成完美迷宫（n=9/11/13），按 runeBraid 比例编织死胡同形成回路；
+     * 2) 入口在左边界随机行、出口在右边界随机行，边界留缺口；每个迷宫换最多 START_PAIRS 组起终点行；
+     * 3) 按难度放置传送阵（docs/60）：
+     *    - 普通：1 对双向可选传送，放在见证路径外的支路口，par 仍为不传送的最短路；
+     *    - 困难：1 对双向必经传送，放在见证路径上并跳过 [runePortalMinSkip, runePortalMaxSkip] 步，par=含传送最短路；
+     *    - 极限：困难基础上再放 1 对单向诱饵（A→B，不在见证路径上），并锁定到符眼全部点亮后才激活；
+     * 4) 符眼沿见证路径摆放（困难/极限避开传送格；极限锁定模式要求全部符眼在传送阵 A 之前）；
+     * 5) par=见证路径步数（含传送的 1 步），保证落在 [runePathMin, runePathMax]×n。
      */
     private void carve(Rules rules){
         int diff=Math.clamp(difficulty,0,2);
@@ -75,38 +94,144 @@ public final class Trial {
         int eyes=3+diff;
         float braid=Math.max(0f,Math.min(1f,rules.runeBraidBase+rules.runeBraidStep*diff));
         int minLen=Math.round(rules.runePathMin*n), maxLen=Math.round(rules.runePathMax*n);
+        int pairs=at(rules.runePortalPairs,diff,0);
+        pairs=Math.clamp(pairs,0,2);
+        boolean optional=pairs>0 && flag(rules.runePortalOptional,diff);
+        boolean lock=pairs>0 && !optional && flag(rules.runePortalLock,diff);
+        boolean decoy=pairs>=2 && !optional && flag(rules.runePortalDecoy,diff);
+        int minSkip=Math.max(1,rules.runePortalMinSkip), maxSkip=Math.max(minSkip,rules.runePortalMaxSkip);
         Random rnd=new Random(seed^0x9E3779B97F4A7C15L);
-        int[] chosenWalls=null, chosenPath=null; int chosenStart=0, chosenGoal=0;
-        for(int attempt=0;attempt<MAZE_ATTEMPTS;attempt++){
-            int[] walls=perfectMaze(n,rnd);
-            braidMaze(walls,n,braid,rnd);
-            int sr=rnd.nextInt(n), gr=rnd.nextInt(n);
-            if(sr==gr)gr=(gr+1)%n;
-            int s=sr*n, g=gr*n+n-1;
-            walls[s]&=~WALL_W; // 左侧入口缺口
-            walls[g]&=~WALL_E; // 右侧出口缺口
-            int[] path=bfsPath(walls,n,s,g);
-            if(path==null)continue;
-            if(chosenPath==null){chosenWalls=walls;chosenPath=path;chosenStart=s;chosenGoal=g;}
-            int len=path.length-1;
-            if(len>=minLen && len<=maxLen){chosenWalls=walls;chosenPath=path;chosenStart=s;chosenGoal=g;break;}
+        Carved res=null;
+        for(int maze=0;maze<MAZE_ATTEMPTS && res==null;maze++){
+            int[] base=perfectMaze(n,rnd);
+            braidMaze(base,n,braid,rnd);
+            for(int sp=0;sp<START_PAIRS && res==null;sp++){
+                int sr=rnd.nextInt(n), gr=rnd.nextInt(n);
+                if(sr==gr)gr=(gr+1)%n;
+                int[] walls=base.clone();
+                int s=sr*n, g=gr*n+n-1;
+                walls[s]&=~WALL_W; // 左侧入口缺口
+                walls[g]&=~WALL_E; // 右侧出口缺口
+                int[] plain=bfsPath(walls,n,s,g);
+                if(plain==null)continue;
+                if(pairs<=0) res=tryPlain(n,eyes,walls,s,g,plain,minLen,maxLen);
+                else if(optional) res=tryOptional(n,eyes,walls,s,g,plain,minLen,maxLen,minSkip,rnd);
+                else res=tryRequired(n,eyes,walls,s,g,plain,minLen,maxLen,minSkip,maxSkip,decoy,lock,rnd);
+            }
         }
-        if(chosenPath==null){ // 理论兜底：一条横穿走廊
-            int total=n*n; int[] walls=new int[total]; Arrays.fill(walls,0b1111);
-            for(int c=0;c<n-1;c++){walls[c]&=~WALL_E;walls[c+1]&=~WALL_W;}
-            walls[0]&=~WALL_W; walls[n-1]&=~WALL_E;
-            chosenWalls=walls; chosenStart=0; chosenGoal=n-1;
-            chosenPath=new int[n]; for(int i=0;i<n;i++)chosenPath[i]=i;
-        }
-        int steps=chosenPath.length-1;
+        if(res==null){ carveFallback(n,eyes); return; }
         int[] eyeCells=new int[eyes];
-        int prev=0;
-        for(int k=0;k<eyes;k++){
-            int idx=Math.round((k+1)*(float)steps/(eyes+1));
-            idx=Math.max(prev+1,Math.min(steps-1-(eyes-1-k),idx));
-            eyeCells[k]=chosenPath[idx]; prev=idx;
+        for(int k=0;k<eyes;k++)eyeCells[k]=res.path[res.eyeIdx[k]];
+        buildBoard(n,res.start,res.goal,eyeCells,res.walls,res.path,res.portals,res.oneWay,res.lock);
+    }
+
+    /** 无传送阵（配置关闭）：见证路径即普通最短路。 */
+    private static Carved tryPlain(int n,int eyes,int[] walls,int s,int g,int[] path,int minLen,int maxLen){
+        int L=path.length-1;
+        if(L<minLen||L>maxLen)return null;
+        int[] idx=pickIndices(1,L-1,eyes);
+        if(idx==null)return null;
+        return new Carved(walls,s,g,path,L,new int[0],new boolean[0],false,idx);
+    }
+
+    /** 普通难度：1 对双向传送，放在见证路径之外的支路口（可选捷径）；par 仍为不传送路线的步数，符眼全部落在原路径上。 */
+    private static Carved tryOptional(int n,int eyes,int[] walls,int s,int g,int[] path,int minLen,int maxLen,int minSkip,Random rnd){
+        int L=path.length-1;
+        if(L<minLen||L>maxLen)return null;
+        boolean[] onPath=new boolean[n*n];
+        for(int c:path)onPath[c]=true;
+        List<int[]> cands=new ArrayList<>();
+        for(int t=2;t+minSkip+2<=L-1;t++){
+            for(int u=t+minSkip+2;u<=L-1;u++){
+                if((t-1)+(L-1-u)<eyes)continue;
+                cands.add(new int[]{t,u});
+            }
         }
-        buildBoard(n,chosenStart,chosenGoal,eyeCells,chosenWalls,chosenPath);
+        shuffle(cands,rnd);
+        for(int[] tu:cands){
+            int t=tu[0], u=tu[1];
+            int[] aOpts=offPathNeighbors(walls,n,path[t],onPath);
+            int[] bOpts=offPathNeighbors(walls,n,path[u],onPath);
+            for(int pa:aOpts)for(int pb:bOpts){
+                if(pa==pb||manhattan(pa,pb,n)<3)continue;
+                int[] eyeIdx=splitEyes(L,eyes,t,u);
+                if(eyeIdx==null)continue;
+                return new Carved(walls,s,g,path,L,new int[]{pa,pb},new boolean[]{false},false,eyeIdx);
+            }
+        }
+        return null;
+    }
+
+    /** 困难/极限：主传送在见证路径上且必须使用（par=含传送最短路）；极限可追加单向诱饵并锁到符眼全亮后。 */
+    private static Carved tryRequired(int n,int eyes,int[] walls,int s,int g,int[] plain,int minLen,int maxLen,int minSkip,int maxSkip,boolean decoy,boolean lock,Random rnd){
+        int L0=plain.length-1;
+        if(L0<minLen+minSkip||L0>maxLen+maxSkip)return null;
+        int lo=Math.max(minLen,L0-maxSkip), hi=Math.min(maxLen,L0-minSkip);
+        if(lo>hi)return null;
+        int[] pars=range(lo,hi); shuffleInts(pars,rnd);
+        for(int pi=0;pi<pars.length&&pi<4;pi++){
+            int par=pars[pi], skip=L0-par;
+            int iLo=lock?eyes+2:1, iHi=lock?par-2:par-1;
+            if(iLo>iHi)continue;
+            int[] is=range(iLo,iHi); shuffleInts(is,rnd);
+            for(int ii=0;ii<is.length&&ii<8;ii++){
+                int i=is[ii], j=i+skip+1;
+                if(j>L0-1)continue;
+                int A=plain[i], B=plain[j];
+                if(manhattan(A,B,n)<3)continue;
+                int[] path=bfsPathWithPortals(walls,n,s,g,new int[]{A,B},new boolean[]{false});
+                if(path==null||path.length-1!=par)continue;
+                int k=jumpIndex(path,n);
+                if(k<0||path[k]!=A||path[k+1]!=B||secondJump(path,n,k))continue;
+                int[] portals; boolean[] oneWay;
+                if(decoy){
+                    boolean[] onPath=new boolean[n*n];
+                    for(int c:plain)onPath[c]=true;
+                    int[] off=new int[n*n]; int oc=0;
+                    for(int c=0;c<n*n;c++)if(!onPath[c]&&c!=A&&c!=B)off[oc++]=c;
+                    if(oc<2)continue;
+                    int[] dec=null;
+                    for(int tr=0;tr<120&&dec==null;tr++){
+                        int da=off[rnd.nextInt(oc)], db=off[rnd.nextInt(oc)];
+                        if(da==db||manhattan(da,db,n)<4)continue;
+                        int[] p2=bfsPathWithPortals(walls,n,s,g,new int[]{A,B,da,db},new boolean[]{false,true});
+                        if(p2!=null&&Arrays.equals(p2,path))dec=new int[]{da,db};
+                    }
+                    if(dec==null)continue;
+                    portals=new int[]{A,B,dec[0],dec[1]};
+                    oneWay=new boolean[]{false,true};
+                } else {
+                    portals=new int[]{A,B};
+                    oneWay=new boolean[]{false};
+                }
+                int[] eyeIdx;
+                if(lock){ // 极限：全部符眼排在传送阵 A 之前（点齐后才激活传送）
+                    eyeIdx=pickIndices(1,k-1,eyes);
+                    if(eyeIdx==null)continue;
+                } else {
+                    int[] valid=new int[par-1]; int vc=0;
+                    for(int x=1;x<par;x++)if(x!=k&&x!=k+1)valid[vc++]=x;
+                    if(vc<eyes)continue;
+                    int[] pick=pickIndices(0,vc-1,eyes);
+                    if(pick==null)continue;
+                    eyeIdx=new int[eyes];
+                    for(int x=0;x<eyes;x++)eyeIdx[x]=valid[pick[x]];
+                }
+                return new Carved(walls,s,g,path,par,portals,oneWay,lock,eyeIdx);
+            }
+        }
+        return null;
+    }
+
+    /** 兜底盘面（极端情况）：横穿走廊，无传送阵。 */
+    private void carveFallback(int n,int eyes){
+        int total=n*n; int[] walls=new int[total]; Arrays.fill(walls,0b1111);
+        for(int c=0;c<n-1;c++){walls[c]&=~WALL_E;walls[c+1]&=~WALL_W;}
+        walls[0]&=~WALL_W; walls[n-1]&=~WALL_E;
+        int[] path=new int[n]; for(int i=0;i<n;i++)path[i]=i;
+        int[] eyeCells=new int[Math.min(eyes,n-2)];
+        for(int k=0;k<eyeCells.length;k++)eyeCells[k]=1+k;
+        buildBoard(n,0,n-1,eyeCells,walls,path,new int[0],new boolean[0],false);
     }
 
     /** 随机回溯（迭代版）生成完美迷宫：每个格四面初始有墙，向未访问邻居凿通。 */
@@ -130,7 +255,7 @@ public final class Trial {
             int d=cand[rnd.nextInt(cnt)];
             int nb=(r+DY[d])*n+(c+DX[d]);
             walls[cur]&=~(1<<d);
-            walls[nb]&=~(1<<((d+2)&3));
+            walls[nb]&=~((1<<((d+2)&3)));
             seen[nb]=true; stack[sp++]=nb;
         }
         return walls;
@@ -157,14 +282,20 @@ public final class Trial {
             int d=opts[rnd.nextInt(oc)];
             int nb=(r+DY[d])*n+(c+DX[d]);
             walls[cur]&=~(1<<d);
-            walls[nb]&=~(1<<((d+2)&3));
+            walls[nb]&=~((1<<((d+2)&3)));
         }
     }
 
-    /** 最短路（BFS）：按墙通行，返回 start→goal 的格下标序列；不连通返回 null。 */
+    /** 最短路（BFS，只走墙）：按墙通行，返回 start→goal 的格下标序列；不连通返回 null。 */
     private static int[] bfsPath(int[] walls,int n,int start,int goal){
-        int total=n*n; int[] prev=new int[total]; Arrays.fill(prev,-1); prev[start]=start;
-        int[] q=new int[total]; int qh=0,qt=0; q[qt++]=start;
+        return bfsPathWithPortals(walls,n,start,goal,new int[0],new boolean[0]);
+    }
+
+    /** 带传送阵的最短路（BFS）：墙边与传送边都记 1 步；返回格下标序列（传送跳跃表现为相邻两项不相邻），不连通返回 null。 */
+    private static int[] bfsPathWithPortals(int[] walls,int n,int start,int goal,int[] portals,boolean[] oneWay){
+        int total=n*n;
+        int[] prev=new int[total]; Arrays.fill(prev,-1); prev[start]=start;
+        int[] q=new int[total]; int qh=0, qt=0; q[qt++]=start;
         while(qh<qt){
             int cur=q[qh++]; if(cur==goal)break;
             int c=cur%n, r=cur/n;
@@ -176,6 +307,14 @@ public final class Trial {
                 if(prev[nb]!=-1)continue;
                 prev[nb]=cur; q[qt++]=nb;
             }
+            for(int p=0;p*2+1<portals.length;p++){
+                int a=portals[p*2], b=portals[p*2+1];
+                boolean ow=oneWay!=null&&p<oneWay.length&&oneWay[p];
+                int nb=-1;
+                if(cur==a)nb=b;
+                else if(cur==b&&!ow)nb=a;
+                if(nb>=0&&prev[nb]==-1){prev[nb]=cur;q[qt++]=nb;}
+            }
         }
         if(prev[goal]==-1)return null;
         int len=1; for(int cur=goal;cur!=start;cur=prev[cur])len++;
@@ -184,19 +323,95 @@ public final class Trial {
         return path;
     }
 
-    private void buildBoard(int n,int start,int goalCell,int[] eyeCells,int[] walls,int[] path){
+    // ---- 生成器小工具 ----
+    private static boolean flag(boolean[] a,int i){return a!=null&&i>=0&&i<a.length&&a[i];}
+    private static int at(int[] a,int i,int def){return a!=null&&i>=0&&i<a.length?a[i]:def;}
+    private static int manhattan(int a,int b,int n){return Math.abs(a%n-b%n)+Math.abs(a/n-b/n);}
+    private static boolean adjacent(int a,int b,int n){return manhattan(a,b,n)==1;}
+    /** 见证路径里第一处传送跳跃（相邻两项不相邻）的前一项下标；没有返回 -1。 */
+    private static int jumpIndex(int[] path,int n){
+        for(int i=0;i+1<path.length;i++)if(!adjacent(path[i],path[i+1],n))return i;
+        return -1;
+    }
+    private static boolean secondJump(int[] path,int n,int first){
+        for(int i=first+2;i+1<path.length;i++)if(!adjacent(path[i],path[i+1],n))return true;
+        return false;
+    }
+    /** 在路径下标 [lo,hi] 里等距挑 count 个下标（含端点范围、严格递增）；放不下返回 null。 */
+    private static int[] pickIndices(int lo,int hi,int count){
+        if(count<=0)return new int[0];
+        int len=hi-lo+1;
+        if(count>len)return null;
+        int[] out=new int[count];
+        for(int k=0;k<count;k++)out[k]=lo+Math.round((k+1f)*(len+1)/(count+1))-1;
+        return out;
+    }
+    private static int[] offPathNeighbors(int[] walls,int n,int cell,boolean[] onPath){
+        int[] out=new int[4]; int cnt=0;
+        int c=cell%n, r=cell/n;
+        for(int d=0;d<4;d++){
+            if((walls[cell]&(1<<d))!=0)continue;
+            int nc=c+DX[d], nr=r+DY[d];
+            if(nc<0||nr<0||nc>=n||nr>=n)continue;
+            int nb=nr*n+nc;
+            if(!onPath[nb])out[cnt++]=nb;
+        }
+        return Arrays.copyOf(out,cnt);
+    }
+    /** 可选传送（普通）：保留 [t,u] 作为捷径段（不放符眼），符眼按两侧长度比例分布在 [1,t-1] 与 [u+1,L-1]。 */
+    private static int[] splitEyes(int L,int eyes,int t,int u){
+        int leftLen=Math.max(0,t-1), rightLen=Math.max(0,L-1-u);
+        if(leftLen+rightLen<eyes)return null;
+        int lc=Math.round(eyes*(float)leftLen/(leftLen+rightLen));
+        lc=Math.max(0,Math.min(Math.min(eyes,leftLen),lc));
+        int rc=eyes-lc;
+        if(rc>rightLen){lc=Math.min(leftLen,lc+(rc-rightLen));rc=rightLen;}
+        if(lc+rc<eyes)return null;
+        int[] li=pickIndices(1,t-1,lc), ri=pickIndices(u+1,L-1,rc);
+        if(li==null||ri==null)return null;
+        int[] out=Arrays.copyOf(li,li.length+ri.length);
+        System.arraycopy(ri,0,out,li.length,ri.length);
+        return out;
+    }
+    private static int[] range(int lo,int hi){int[] o=new int[hi-lo+1];for(int i=0;i<o.length;i++)o[i]=lo+i;return o;}
+    private static void shuffleInts(int[] a,Random rnd){for(int i=a.length-1;i>0;i--){int j=rnd.nextInt(i+1);int t=a[i];a[i]=a[j];a[j]=t;}}
+    private static <T> void shuffle(List<T> a,Random rnd){for(int i=a.size()-1;i>0;i--){int j=rnd.nextInt(i+1);T t=a.get(i);a.set(i,a.get(j));a.set(j,t);}}
+
+    private void buildBoard(int n,int start,int goalCell,int[] eyeCells,int[] walls,int[] path,int[] portals,boolean[] oneWay,boolean lock){
         int total=n*n;
         grid=new int[total]; Arrays.fill(grid,OPEN);
         for(int k=0;k<eyeCells.length;k++)grid[eyeCells[k]]=EYE+k;
         grid[start]=START; grid[goalCell]=GOAL;
         this.walls=walls;
+        this.portals=portals==null?new int[0]:portals.clone();
+        this.portalOneWay=oneWay==null?new boolean[0]:oneWay.clone();
+        this.portalLock=lock;
         cols=n; rows=eyeCells.length; par=path.length-1; goal=goalCell; position=start;
         solution=path.clone();
         trail=new int[total]; trail[0]=start; trailLen=1;
         next=0; errors=0; steps=0; time=0; done=false;
     }
 
-private boolean seen(int cell){for(int i=0;i<trailLen;i++)if(trail[i]==cell)return true;return false;}
+    private boolean seen(int cell){for(int i=0;i<trailLen;i++)if(trail[i]==cell)return true;return false;}
+    /** 该格是否已被刻入路径（客户端渲染传送阵「用过变灰」与旧痕判断用）。 */
+    public boolean carved(int cell){return seen(cell);}
+    /** 传送阵对数（旧存档 portals 为 null 时按 0 对处理）。 */
+    public int portalCount(){return portals==null?0:portals.length/2;}
+    private int portalPairOf(int cell){
+        if(portals==null)return -1;
+        for(int p=0;p*2+1<portals.length;p++)if(portals[p*2]==cell||portals[p*2+1]==cell)return p;
+        return -1;
+    }
+    /** a、b 是否为同一对传送阵的两端（trail 末尾出现这种相邻两项即代表刚发生过传送）。 */
+    private boolean portalJump(int a,int b){
+        if(portals==null)return false;
+        for(int p=0;p*2+1<portals.length;p++){
+            int x=portals[p*2], y=portals[p*2+1];
+            if((x==a&&y==b)||(x==b&&y==a))return true;
+        }
+        return false;
+    }
+    private static char portalLetter(int pair,int end){return (char)('A'+pair*2+end);}
 
     /** 初始化打磨交互：mode 0=首次清理永久瑕疵（免费），1=提升打磨（消耗打磨度）。kinds 为本局光点类型（与客户端光点顺序一致）。 */
     public void initPolish(int mode,int[] kinds){
@@ -299,9 +514,17 @@ private boolean seen(int cell){for(int i=0;i<trailLen;i++)if(trail[i]==cell)retu
                 done=steps+1==hits;
             }
             case "rune" -> {
-                if(key<0||key>3)return false;
+                if(key<0||key>KEY_UNDO)return false;
                 if(cols<=0||grid==null||grid.length!=cols*cols||walls==null||walls.length!=cols*cols||trail==null||trail.length<cols*cols)return false;
                 if(steps>0 && ms-time<r.minStepMs)return false;
+                if(key==KEY_UNDO){ // 回刀：撤销最后一步；最后一步是传送则连 A、B 两端一起撤回（传送阵恢复可用）
+                    if(trailLen<=1)return false;
+                    boolean tele=trailLen>=2 && portalJump(trail[trailLen-2],trail[trailLen-1]);
+                    trailLen-=tele?2:1;
+                    position=trail[trailLen-1];
+                    feedback=tele?"回刀 · 撤回传送":"回刀";
+                    steps++; time=ms; return true;
+                }
                 if((walls[position]&(1<<key))!=0){errors++;feedback="刻歪 · 撞墙";steps++;time=ms;return true;}
                 int c=position%cols+DX[key], rw=position/cols+DY[key];
                 if(c<0||rw<0||c>=cols||rw>=cols){errors++;feedback="刻歪 · 边界";steps++;time=ms;return true;}
@@ -318,6 +541,29 @@ private boolean seen(int cell){for(int i=0;i<trailLen;i++)if(trail[i]==cell)retu
                     trail[trailLen++]=p; position=p;
                     feedback=fresh?"符眼 "+next+"/"+rows+" 点亮":"符眼 "+(k+1)+" 已点亮";
                     steps++; time=ms; return true;
+                }
+                // 传送阵（docs/60）：踩上 A/B 即跨墙落到另一端，跨墙步与传送各记 1 步，两端都刻入路径
+                int pair=portalPairOf(p);
+                if(pair>=0){
+                    int pa=portals[pair*2], pb=portals[pair*2+1];
+                    boolean oneWay=portalOneWay!=null && pair<portalOneWay.length && portalOneWay[pair];
+                    int dest=-1, endAt=0, endTo=1;
+                    if(portalLock && next<rows){
+                        feedback="传送阵未激活 · 先点齐符眼";
+                    }else{
+                        if(p==pa){dest=pb;endAt=0;endTo=1;}
+                        else if(!oneWay){dest=pa;endAt=1;endTo=0;}
+                        if(dest>=0 && (grid[dest]>=EYE || grid[dest]==GOAL || seen(dest))){
+                            feedback="传送失效 · 落点已被刻过"; dest=-1;
+                        }
+                    }
+                    if(dest>=0){
+                        trail[trailLen++]=p; trail[trailLen++]=dest; position=dest;
+                        portalFxFrom=p; portalFxTo=dest; portalFxAt=System.nanoTime()/1000000L;
+                        feedback="传送 "+portalLetter(pair,endAt)+" → "+portalLetter(pair,endTo);
+                        steps+=2; time=ms; return true; // 走进阵 1 步 + 传送 1 步
+                    }
+                    trail[trailLen++]=p; position=p; steps++; time=ms; return true; // 未发动：按普通地板刻下
                 }
                 trail[trailLen++]=p; position=p;
                 if(cell==GOAL){done=true; feedback="收笔完成";}

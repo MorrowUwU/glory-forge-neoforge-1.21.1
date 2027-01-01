@@ -25,7 +25,7 @@ class CraftTrialTest {
         check(t.accept(dir, t.time + 150, r), "rune step should be accepted: " + t.feedback);
     }
 
-    /** 沿生成器给出的见证路线（solution）走完刻盘：必须零错误、步数等于标准步数并收笔。 */
+    /** 沿生成器给出的见证路线（solution）走完刻盘：必须零错误、步数等于标准步数并收笔；传送跳跃处验证自动落点。 */
     private static void solve(Trial t, Rules r) {
         int[] path = t.solution;
         check(path != null && path.length >= 2, "board has a witness path");
@@ -33,8 +33,12 @@ class CraftTrialTest {
         for (int i = 1; i < path.length; i++) {
             int a = path[i - 1], b = path[i];
             int dc = b % t.cols - a % t.cols, dr = b / t.cols - a / t.cols;
-            int dir = dr < 0 ? 0 : dc > 0 ? 1 : dr > 0 ? 2 : 3;
-            move(t, dir, r);
+            if (Math.abs(dc) + Math.abs(dr) == 1) {
+                int dir = dr < 0 ? 0 : dc > 0 ? 1 : dr > 0 ? 2 : 3;
+                move(t, dir, r);
+            } else {
+                check(t.position == b, "teleport jump lands on the paired cell: " + a + " -> " + b);
+            }
         }
         check(t.done, "witness path reaches goal with all eyes lit");
         check(t.errors == 0, "witness path takes no error");
@@ -55,6 +59,9 @@ class CraftTrialTest {
         for (int i = 0; i < grid.length; i++) if (grid[i] == 3) t.goal = i;
         t.grid = grid;
         t.walls = new int[cols * cols];
+        t.portals = new int[0];
+        t.portalOneWay = new boolean[0];
+        t.portalLock = false;
         t.position = 0;
         t.next = 0;
         t.errors = 0;
@@ -75,7 +82,9 @@ class CraftTrialTest {
             for (int seed = 0; seed < 256; seed++) {
                 Trial a = trial("rune", d, seed, r);
                 Trial b = trial("rune", d, seed, r);
-                check(Arrays.equals(a.grid, b.grid), "same seed -> same board");
+                check(Arrays.equals(a.grid, b.grid) && Arrays.equals(a.walls, b.walls), "same seed -> same board");
+                check(Arrays.equals(a.portals, b.portals) && Arrays.equals(a.solution, b.solution) && a.par == b.par,
+                        "same seed -> same portals and witness path");
                 assertEquals(9 + 2 * d, a.cols, "maze size follows difficulty");
                 assertEquals(3 + d, a.rows, "eye count follows difficulty");
                 assertTrue(a.par >= Math.round(r.runePathMin * a.cols) && a.par <= Math.round(r.runePathMax * a.cols),
@@ -261,6 +270,32 @@ class CraftTrialTest {
         check(t.done && t.errors == 0, "goal completes after crossing the lit eye again");
     }
 
+    /** 只按墙通行（忽略传送阵）的入口→出口最短路步数。 */
+    private static int plainDistance(int[] walls, int n, int start, int goal) {
+        int[] dist = new int[n * n];
+        Arrays.fill(dist, -1);
+        int[] q = new int[n * n];
+        int qh = 0, qt = 0;
+        q[qt++] = start;
+        dist[start] = 0;
+        int[] dx = {0, 1, 0, -1}, dy = {-1, 0, 1, 0};
+        while (qh < qt) {
+            int cur = q[qh++];
+            if (cur == goal) return dist[cur];
+            int c = cur % n, rw = cur / n;
+            for (int d = 0; d < 4; d++) {
+                if ((walls[cur] & (1 << d)) != 0) continue;
+                int nc = c + dx[d], nr = rw + dy[d];
+                if (nc < 0 || nr < 0 || nc >= n || nr >= n) continue;
+                int nb = nr * n + nc;
+                if (dist[nb] != -1) continue;
+                dist[nb] = dist[cur] + 1;
+                q[qt++] = nb;
+            }
+        }
+        return -1;
+    }
+
     @Test
     void runeBoardInvariantsHoldAcrossSeeds() {
         Rules r = new Rules();
@@ -329,12 +364,29 @@ class CraftTrialTest {
                     }
                 }
                 assertEquals(n * n, qt, "every cell reachable from entrance");
-                // 解路径：简单、正交、不穿墙、按编号顺序过符眼，par 在目标区间
+
+                // 传送阵（docs/60）：对数、端点位置、单向/锁定配置
+                int wantPairs = r.runePortalPairs[d];
+                assertEquals(wantPairs, t.portalCount(), "portal pair count follows difficulty");
+                check(t.portalOneWay != null && t.portalOneWay.length == wantPairs, "one-way flags match pair count");
+                assertEquals(r.runePortalLock[d], t.portalLock, "lock flag follows difficulty");
+                for (int p = 0; p < wantPairs; p++) {
+                    int pa = t.portals[p * 2], pb = t.portals[p * 2 + 1];
+                    check(pa >= 0 && pa < n * n && pb >= 0 && pb < n * n && pa != pb, "portal endpoints in range and distinct");
+                    assertEquals(1, t.grid[pa], "portal A sits on an open corridor cell");
+                    assertEquals(1, t.grid[pb], "portal B sits on an open corridor cell");
+                    for (int q2 = 0; q2 < p; q2++) {
+                        check(pa != t.portals[q2 * 2] && pa != t.portals[q2 * 2 + 1]
+                                && pb != t.portals[q2 * 2] && pb != t.portals[q2 * 2 + 1], "portal endpoints never overlap");
+                    }
+                }
+
+                // 解路径：简单、正交（或恰好一次主传送跳跃）、不穿墙、按编号顺序过符眼，par 在目标区间
                 int[] path = t.solution;
                 check(path != null && path.length == t.par + 1, "solution length matches par");
                 check(path[0] == start && path[path.length - 1] == goal, "solution spans start..goal");
                 boolean[] used = new boolean[n * n];
-                int seenEyes = 0;
+                int seenEyes = 0, jumps = 0, jumpPos = -1;
                 for (int i = 0; i < path.length; i++) {
                     int cell = path[i];
                     check(cell >= 0 && cell < n * n && !used[cell], "solution is a simple path");
@@ -342,9 +394,16 @@ class CraftTrialTest {
                     if (i > 0) {
                         int a = path[i - 1];
                         int ac = a % n, ar = a / n, cc = cell % n, cr = cell / n;
-                        check(Math.abs(cc - ac) + Math.abs(cr - ar) == 1, "solution steps are orthogonal");
-                        int dir = cr < ar ? 0 : cr > ar ? 2 : cc > ac ? 1 : 3;
-                        check((t.walls[a] & (1 << dir)) == 0, "solution does not cross walls");
+                        int dist = Math.abs(cc - ac) + Math.abs(cr - ar);
+                        if (dist == 1) {
+                            int dir = cr < ar ? 0 : cr > ar ? 2 : cc > ac ? 1 : 3;
+                            check((t.walls[a] & (1 << dir)) == 0, "solution does not cross walls");
+                        } else {
+                            jumps++;
+                            jumpPos = i - 1;
+                            check(wantPairs >= 1 && a == t.portals[0] && cell == t.portals[1],
+                                    "only the main portal pair may jump the witness path");
+                        }
                     }
                     if (t.grid[cell] >= 4) {
                         assertEquals(4 + seenEyes, t.grid[cell], "eyes appear in numbering order along the solution");
@@ -352,9 +411,143 @@ class CraftTrialTest {
                     }
                 }
                 assertEquals(eyes, seenEyes, "solution passes every eye");
+                if (d == 0) {
+                    check(jumps == 0, "optional portal stays off the witness path");
+                    for (int p = 0; p < wantPairs; p++) {
+                        check(!used[t.portals[p * 2]] && !used[t.portals[p * 2 + 1]], "optional portal cells are not carved by the witness path");
+                    }
+                } else {
+                    check(jumps == 1, "required portal is used exactly once by the witness path");
+                    int plain = plainDistance(t.walls, n, start, goal);
+                    check(plain - t.par >= r.runePortalMinSkip, "required portal skips at least minSkip steps: " + plain + " -> " + t.par);
+                    if (d >= 1) {
+                        for (int e = 0; e < 2; e++) check(used[t.portals[e]], "main portal cells are carved along the solution");
+                    }
+                    if (d == 2) {
+                        check(!t.portalOneWay[0] && t.portalOneWay[1], "second pair is one-way");
+                        check(!used[t.portals[2]] && !used[t.portals[3]], "decoy pair stays off the witness path");
+                        for (int i = 0; i < path.length; i++) {
+                            if (t.grid[path[i]] >= 4) check(i < jumpPos, "locked portal is entered only after every eye is lit");
+                        }
+                    } else {
+                        check(!t.portalOneWay[0], "main portal pair is two-way");
+                    }
+                }
                 check(t.par >= minLen && t.par <= maxLen, "par in target range [" + minLen + "," + maxLen + "]: " + t.par);
             }
         }
+    }
+
+    @Test
+    void runePortalTeleportsBothWaysAndCountsTwoSteps() {
+        Rules r = new Rules();
+        int[] g = {2, 1, 1, 1, 1, 1, 1, 1, 3}; // 3×3，0=起点，8=终点
+        Trial t = board(2, r, 3, 0, g);
+        t.portals = new int[]{1, 7};
+        t.portalOneWay = new boolean[]{false};
+        move(t, 1, r); // 0 -> 1（A）立刻传到 7
+        check(t.position == 7 && t.trailLen == 3 && t.steps == 2 && t.errors == 0,
+                "stepping on A teleports to B, carves both ends and costs two steps");
+        move(t, 1, r); // 7 -> 8 出口
+        check(t.done && t.steps == 3 && t.trailLen == 4, "walk from landing cell to goal");
+
+        Trial back = board(2, r, 3, 0, g);
+        back.portals = new int[]{1, 7};
+        back.portalOneWay = new boolean[]{false};
+        move(back, 2, r); // 0 -> 3
+        move(back, 1, r); // 3 -> 4
+        move(back, 2, r); // 4 -> 7（B）反向传回 1
+        check(back.position == 1 && back.steps == 4 && back.trailLen == 5 && back.errors == 0,
+                "stepping on B of a two-way pair teleports back to A");
+    }
+
+    @Test
+    void runePortalOneWayOnlyFiresFromA() {
+        Rules r = new Rules();
+        int[] g = {2, 1, 1, 1, 1, 1, 1, 1, 3};
+        Trial t = board(2, r, 3, 0, g);
+        t.portals = new int[]{1, 7};
+        t.portalOneWay = new boolean[]{true};
+        move(t, 2, r); // 0 -> 3
+        move(t, 1, r); // 3 -> 4
+        move(t, 2, r); // 4 -> 7（B 端，单向不传）
+        check(t.position == 7 && t.steps == 3 && t.trailLen == 4 && t.errors == 0,
+                "B end of a one-way portal behaves as plain floor");
+
+        Trial f = board(2, r, 3, 0, g);
+        f.portals = new int[]{1, 7};
+        f.portalOneWay = new boolean[]{true};
+        move(f, 1, r); // 0 -> 1（A 端）→ 7
+        check(f.position == 7 && f.steps == 2 && f.trailLen == 3 && !f.done, "A end of a one-way portal teleports to B");
+    }
+
+    @Test
+    void runePortalLockWaitsForAllEyes() {
+        Rules r = new Rules();
+        int[] g = {2, 1, 1, 1, 4, 1, 1, 1, 3}; // 3×3：4=符眼1，2/6=传送阵，8=终点
+        Trial t = board(2, r, 3, 1, g);
+        t.portals = new int[]{2, 6};
+        t.portalOneWay = new boolean[]{false};
+        t.portalLock = true;
+        move(t, 1, r); // 0 -> 1
+        move(t, 1, r); // 1 -> 2（A）：符眼未亮 → 不传送
+        check(t.position == 2 && t.next == 0 && t.errors == 0 && t.trailLen == 3 && t.steps == 2,
+                "locked portal behaves as plain floor");
+        check(t.feedback.contains("未激活"), "locked feedback explains the lock: " + t.feedback);
+
+        Trial u = board(2, r, 3, 1, g);
+        u.portals = new int[]{2, 6};
+        u.portalOneWay = new boolean[]{false};
+        u.portalLock = true;
+        move(u, 2, r); // 0 -> 3
+        move(u, 1, r); // 3 -> 4（符眼1）
+        check(u.next == 1 && u.errors == 0, "eye lit");
+        move(u, 1, r); // 4 -> 5
+        move(u, 0, r); // 5 -> 2（A）：符眼已全亮 → 传送到 6
+        check(u.position == 6 && u.errors == 0 && u.steps == 5 && u.trailLen == 6,
+                "portal activates once every eye is lit");
+    }
+
+    @Test
+    void runePortalUndoWithKeyRetractsTeleport() {
+        Rules r = new Rules();
+        int[] g = {2, 1, 1, 1, 1, 1, 1, 1, 3};
+        Trial t = board(2, r, 3, 0, g);
+        t.portals = new int[]{1, 7};
+        t.portalOneWay = new boolean[]{false};
+        move(t, 1, r); // 0 -> 1 → 7
+        check(t.position == 7 && t.steps == 2 && t.trailLen == 3, "teleported");
+        check(t.accept(Trial.KEY_UNDO, t.time + 150, r), "undo key accepted");
+        check(t.position == 0 && t.trailLen == 1 && t.steps == 3 && t.errors == 0,
+                "undo retracts both ends of the teleport");
+        move(t, 1, r); // 0 -> 1：撤回后传送阵恢复可用 → 再次传到 7
+        check(t.position == 7 && t.steps == 5 && t.trailLen == 3 && t.errors == 0,
+                "portal is usable again after the teleport is undone");
+        Trial fresh = board(2, r, 3, 0, g);
+        assertFalse(fresh.accept(Trial.KEY_UNDO, 100, r), "undo without any step is rejected");
+    }
+
+    @Test
+    void runePortalDestinationAlreadyCarvedDoesNotFire() {
+        Rules r = new Rules();
+        // 4×4：0=起点，15=终点，A=2，B=9（单向 A→B）
+        int[] g = new int[16];
+        Arrays.fill(g, 1);
+        g[0] = 2;
+        g[15] = 3;
+        Trial t = board(2, r, 4, 0, g);
+        t.portals = new int[]{2, 9};
+        t.portalOneWay = new boolean[]{true};
+        move(t, 2, r); // 0 -> 4
+        move(t, 2, r); // 4 -> 8
+        move(t, 1, r); // 8 -> 9（B 端不传）
+        check(t.position == 9 && t.errors == 0, "walked onto B without teleport");
+        move(t, 0, r); // 9 -> 5
+        move(t, 1, r); // 5 -> 6
+        move(t, 0, r); // 6 -> 2（A 端；落点 9 已是旧痕 → 不发动）
+        check(t.position == 2 && t.errors == 0 && t.feedback.contains("失效"),
+                "no teleport when the landing cell is already carved: " + t.feedback);
+        check(t.steps == 6 && t.trailLen == 7, "inert portal still counts as one normal step");
     }
 
     @Test

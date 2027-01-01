@@ -74,6 +74,11 @@ public final class CraftScreen extends Screen {
     private static final int DANGER=0xFFE8776A;
     private static final int CELL=0xFF4A3826;
     private static final int CELL_HOVER=0xFF6B5233;
+    /** 灵纹迷宫传送阵（docs/60）：激活亮色 / 已用或单向出口端暗色 / 亮底字母 / 传送光弧。 */
+    private static final int PORTAL=0xFF4FA8CC;
+    private static final int PORTAL_DIM=0xFF3A474D;
+    private static final int PORTAL_INK=0xFF14242C;
+    private static final int PORTAL_FX=0xFF8FE3FF;
     /** 打磨九宫格 9 步对应的离散工序（docs/54-A2：粗磨→琢孔→拉线→整平→抛光）。 */
     private static final String[] POLISH_STEPS={"粗磨","粗磨","琢孔","琢孔","拉线","拉线","整平","整平","抛光"};
 
@@ -109,6 +114,7 @@ public final class CraftScreen extends Screen {
     private int runeMaskPrev = -1;                              // 上一次 tick 轮询到的方向键按住位图（0..3 位；-1=尚未初始化）
     private int runeActiveDir = -1;                             // 当前按住生效的方向（后按下的优先）
     private int runeTapDir = -1;                                // 本 tick 前新按下的方向（keyPressed 只登记“新按下”，系统自动重复不入队）
+    private boolean runeUndoDown = false;                       // 回刀键（Z / Backspace）是否按住：防止系统自动重复连撤
     private double rotLastX, rotLastY;
     private float previewZoom = 1f;                             // 预览区滚轮缩放（1=适配边框）
     private ClientWorkbenchUI.CraftPartPreview preview;
@@ -239,12 +245,20 @@ public final class CraftScreen extends Screen {
         if(t!=null && !t.done){
             if(t.kind.equals("forge")&&key==32)play(0);
             if(t.kind.equals("rune")){
+                if(key==90||key==259){ // Z / Backspace：回刀；站着传送落点时用它撤回传送
+                    if(!runeUndoDown){runeUndoDown=true;play(Trial.KEY_UNDO);}
+                    return true;
+                }
                 int dir=switch(key){case 87,265->0;case 68,262->1;case 83,264->2;case 65,263->3;default->-1;};
                 // GLFW 的按键自动重复（action=2）也会进 keyPressed：只有「这个方向此前没按住」才算新按下，
                 // 否则按住 0.5 秒后系统重复会把 70ms 连走节流和顶墙停发全部绕过去。实际走步统一在 tick() 里做。
                 if(dir>=0 && (runeMaskPrev<0 || (runeMaskPrev&(1<<dir))==0) && runeActiveDir!=dir)runeTapDir=dir;
             }
         }return true;
+    }
+    @Override public boolean keyReleased(int key,int scan,int mods){
+        if(key==90||key==259)runeUndoDown=false;
+        return super.keyReleased(key,scan,mods);
     }
     /** 铭文刻符自动连走间隔（毫秒）。 */
     private static final int RUNE_REPEAT_MS=70;
@@ -259,7 +273,7 @@ public final class CraftScreen extends Screen {
         return m;
     }
     private static int pickDir(int mask){for(int d=0;d<4;d++)if((mask&(1<<d))!=0)return d;return -1;}
-    private void resetRuneInput(){heldLastMs=-1;heldBlockedDir=-1;runeMaskPrev=-1;runeActiveDir=-1;runeTapDir=-1;}
+    private void resetRuneInput(){heldLastMs=-1;heldBlockedDir=-1;runeMaskPrev=-1;runeActiveDir=-1;runeTapDir=-1;runeUndoDown=false;}
     /** 尝试朝 dir 走一格：同一方向顶到非法格后停发，直到松手或换方向；两次走步至少隔 RUNE_REPEAT_MS。 */
     private void runeStep(int dir,int ms){
         if(t==null||t.done||dir<0)return;
@@ -384,6 +398,17 @@ public final class CraftScreen extends Screen {
             case 7->new int[][]{{1,1,1},{0,0,1},{0,0,1},{0,0,1},{0,0,1}};
             case 8->new int[][]{{1,1,1},{1,0,1},{1,1,1},{1,0,1},{1,1,1}};
             default->new int[][]{{1,1,1},{1,0,1},{1,1,1},{0,0,1},{1,1,1}};
+        };
+        int ox=cx-3*s/2, oy=cy-5*s/2;
+        for(int yy=0;yy<5;yy++)for(int xx=0;xx<3;xx++)if(p[yy][xx]!=0)g.fill(ox+xx*s,oy+yy*s,ox+(xx+1)*s,oy+(yy+1)*s,color);
+    }
+    /** 3×5 像素字母（A~D），用于传送阵格上的配对编号；以 (cx,cy) 为中心、每像素 s 大小绘制。 */
+    private static void runeLetter(GuiGraphics g,int ch,int cx,int cy,int s,int color){
+        int[][] p=switch(ch){
+            case 'A'->new int[][]{{0,1,0},{1,0,1},{1,1,1},{1,0,1},{1,0,1}};
+            case 'B'->new int[][]{{1,1,0},{1,0,1},{1,1,0},{1,0,1},{1,1,0}};
+            case 'C'->new int[][]{{0,1,1},{1,0,0},{1,0,0},{1,0,0},{0,1,1}};
+            default->new int[][]{{1,1,0},{1,0,1},{1,0,1},{1,0,1},{1,1,0}};
         };
         int ox=cx-3*s/2, oy=cy-5*s/2;
         for(int yy=0;yy<5;yy++)for(int xx=0;xx<3;xx++)if(p[yy][xx]!=0)g.fill(ox+xx*s,oy+yy*s,ox+(xx+1)*s,oy+(yy+1)*s,color);
@@ -1374,6 +1399,35 @@ public final class CraftScreen extends Screen {
                     if(ay==by)g.fill(Math.min(ax,bx),ay-lt/2,Math.max(ax,bx)+1,ay-lt/2+lt,trailLine);
                     else g.fill(ax-lt/2,Math.min(ay,by),ax-lt/2+lt,Math.max(ay,by)+1,trailLine);
                 }
+                // 传送阵（docs/60）：A/B/C/D 方块；激活=亮青底+深色字母，已用/单向出口端=暗灰，锁定未激活=暗底细框
+                int portalCount=t.portalCount();
+                boolean portalsLocked=t.portalLock && t.next<t.rows;
+                for(int pair=0;pair<portalCount;pair++){
+                    int pa=t.portals[pair*2], pb=t.portals[pair*2+1];
+                    boolean oneWay=t.portalOneWay!=null && pair<t.portalOneWay.length && t.portalOneWay[pair];
+                    for(int end=0;end<2;end++){
+                        int cell=end==0?pa:pb;
+                        if(cell<0||cell>=t.grid.length)continue;
+                        int gx=left+cell%n*cs, gy=top+cell/n*cs;
+                        boolean inert=oneWay&&end==1;
+                        boolean usedHere=used[cell]||(!oneWay&&used[end==0?pb:pa]);
+                        int m=Math.max(2,cs/9);
+                        int ls=Math.max(1,(cs-6)/5);
+                        if(usedHere||inert){
+                            g.fill(gx+m,gy+m,gx+cs-m,gy+cs-m,PORTAL_DIM);
+                            runeLetter(g,'A'+pair*2+end,gx+cs/2,gy+cs/2,ls,DIM);
+                        } else if(portalsLocked){
+                            g.fill(gx+m,gy+m,gx+cs-m,gy+cs-m,INPUT);
+                            g.fill(gx+m,gy+m,gx+cs-m,gy+m+1,PORTAL_DIM);g.fill(gx+m,gy+cs-m-1,gx+cs-m,gy+cs-m,PORTAL_DIM);
+                            g.fill(gx+m,gy+m,gx+m+1,gy+cs-m,PORTAL_DIM);g.fill(gx+cs-m-1,gy+m,gx+cs-m,gy+cs-m,PORTAL_DIM);
+                            runeLetter(g,'A'+pair*2+end,gx+cs/2,gy+cs/2,ls,DIM);
+                        } else {
+                            g.fill(gx+m,gy+m,gx+cs-m,gy+cs-m,PORTAL);
+                            g.fill(gx+m,gy+m,gx+cs-m,gy+m+1,PORTAL_FX);
+                            runeLetter(g,'A'+pair*2+end,gx+cs/2,gy+cs/2,ls,PORTAL_INK);
+                        }
+                    }
+                }
                 // 墙线（每格四面，按位掩码画；相邻格共用墙会叠画一次，同色无碍）
                 if(t.walls!=null)for(int i=0;i<t.grid.length && i<t.walls.length;i++){
                     int w=t.walls[i]; if(w==0)continue;
@@ -1405,19 +1459,46 @@ public final class CraftScreen extends Screen {
                         g.fill(a,b,a+2,b+cs-1,WHITE);g.fill(a+cs-3,b,a+cs-1,b+cs-1,WHITE);
                     }
                 }
+                // 传送光弧（docs/60）：最近一次传送后 450ms 内从 A 画一道渐隐的光线到 B，并在落点扩散一圈脉冲
+                if(t.portalFxAt>0 && t.portals!=null){
+                    long age=System.nanoTime()/1000000L-t.portalFxAt;
+                    int from=t.portalFxFrom, to=t.portalFxTo;
+                    if(age>=0 && age<450 && from>=0 && to>=0 && from<t.grid.length && to<t.grid.length){
+                        int ax=left+from%n*cs+cs/2, ay=top+from/n*cs+cs/2;
+                        int bx=left+to%n*cs+cs/2, by=top+to/n*cs+cs/2;
+                        float k=1f-age/450f;
+                        int alpha=Math.max(0,Math.min(255,(int)(235*k)));
+                        int beam=(alpha<<24)|(PORTAL_FX&0xFFFFFF);
+                        int stepsLen=Math.max(1,Math.max(Math.abs(bx-ax),Math.abs(by-ay)));
+                        for(int i=0;i<=stepsLen;i++){
+                            int px=ax+(bx-ax)*i/stepsLen, py=ay+(by-ay)*i/stepsLen;
+                            g.fill(px-1,py-1,px+2,py+2,beam);
+                        }
+                        int rad=cs/2+(int)((1-k)*10);
+                        int pac=(int)(200*k)<<24|(PORTAL_FX&0xFFFFFF);
+                        g.fill(bx-rad,by-rad,bx+rad,by-rad+1,pac);g.fill(bx-rad,by+rad-1,bx+rad,by+rad,pac);
+                        g.fill(bx-rad,by-rad,bx-rad+1,by+rad,pac);g.fill(bx+rad-1,by-rad,bx+rad,by+rad,pac);
+                    }
+                }
                 // 右侧信息栏
                 int rx=x+262;
                 text(g,rx,34,"灵纹迷宫",GOLD);
                 text(g,rx,52,"方向键 / WASD 移动",WHITE);
                 text(g,rx,66,"按 1→"+t.rows+" 顺序经过符眼，",WHITE);
                 text(g,rx,78,"点全符眼后再走到出口",WHITE);
-                text(g,rx,104,"符眼  "+t.next+" / "+t.rows,t.next>=t.rows?OK:GOLD);
-                text(g,rx,120,"步数  "+t.steps+" / 标准 "+t.par,WHITE);
-                text(g,rx,136,"刻歪  "+t.errors,t.errors==0?WHITE:GOLD);
-                text(g,rx,160,"回刀：踩回上一步可撤销",DIM);
-                text(g,rx,172,"亮线是已刻路径，旧痕不可再走",DIM);
-                text(g,rx,184,"撞墙 / 乱序 / 提前到出口 = 刻歪",DIM);
-                if(!t.feedback.isEmpty())text(g,rx,208,"· "+t.feedback,ACCENT);
+                text(g,rx,102,"符眼  "+t.next+" / "+t.rows,t.next>=t.rows?OK:GOLD);
+                text(g,rx,118,"步数  "+t.steps+" / 标准 "+t.par,WHITE);
+                text(g,rx,134,"刻歪  "+t.errors,t.errors==0?WHITE:GOLD);
+                int py=154;
+                if(portalCount>0){
+                    text(g,rx,py,"传送 A↔B · 踩上即传 1 步",GOLD);py+=12;
+                    if(portalCount>1){text(g,rx,py,"C→D 单向诱饵（只去不回）",GOLD);py+=12;}
+                    if(t.portalLock){text(g,rx,py,t.next>=t.rows?"符眼已亮 · 传送阵激活":"符眼全亮后传送阵才激活",t.next>=t.rows?OK:ACCENT);py+=12;}
+                }
+                text(g,rx,py,"回刀：踩上一步 / Z 撤回传送",DIM);py+=12;
+                text(g,rx,py,"亮线是已刻路径，旧痕不可再走",DIM);py+=12;
+                text(g,rx,py,"撞墙 / 乱序 / 提前出口 = 刻歪",DIM);
+                if(!t.feedback.isEmpty())text(g,rx,238,font.plainSubstrByWidth("· "+t.feedback,188),ACCENT);
                 button(g,16,276,208,"放弃并重选",this::reset);button(g,236,276,208,"保存并返回",this::onClose);
                 return;
             }

@@ -24,10 +24,20 @@ public final class Rules {
                 if(!(r.polishQualityMin>0)) r.polishQualityMin=d.polishQualityMin;
                 if(!(r.polishPowderMeanBonus>0)) r.polishPowderMeanBonus=d.polishPowderMeanBonus;
                 if(r.polishPowder==null||r.polishPowder.isBlank()) r.polishPowder=d.polishPowder;
+                if(r.runePortalPairs==null||r.runePortalPairs.length!=3) r.runePortalPairs=d.runePortalPairs;
+                if(r.runePortalOptional==null||r.runePortalOptional.length!=3) r.runePortalOptional=d.runePortalOptional;
+                if(r.runePortalLock==null||r.runePortalLock.length!=3) r.runePortalLock=d.runePortalLock;
+                if(r.runePortalDecoy==null||r.runePortalDecoy.length!=3) r.runePortalDecoy=d.runePortalDecoy;
+                if(r.runePortalMinSkip<=0) r.runePortalMinSkip=d.runePortalMinSkip;
+                if(r.runePortalMaxSkip<r.runePortalMinSkip) r.runePortalMaxSkip=d.runePortalMaxSkip;
             }
             if(r!=null && r.caps.length==3 && r.caps[0]>0 && r.caps[0]<=r.caps[1] && r.caps[1]<1 && r.caps[2]==1 && r.runes.length>0 && r.runes.length<=16 && r.periodMs>500 && r.complexityPerHit>0 && r.partsPerHit>0 && r.maxBaseHits>=2 && r.complexityPeriodMs>=0 && r.complexityWindowFactor>=0 && r.overchargePerHit>=0 && r.maxExtraGroups>=1 && r.maxQuality>=1 && r.good>=r.perfect && r.perfect>0 && r.decayAt>0 && r.polishMs>0 && r.mazeMs>0 && r.retryCap>0 && r.polishSlots>0 && r.durabilityLock>=1 && r.switchCost>=0 && r.mazeFacesStep>0 && r.facesPerLevel>0 && r.minPeriodMs>0 && r.extraHits>0 && r.minimumIntegrity>=0 && r.minimumIntegrity<=1 && r.guarantee<r.floor && r.polishGain>=0 && r.polishImproveScale>=0 && r.polishMax>0 && r.polishCost!=null && r.polishChargePerDurability>=0 && r.polishChargePerHit>=0
                 && r.polishQualitySigma>0 && r.polishQualityMin>0 && r.polishQualityMin<=1 && r.polishQualityMean>=r.polishQualityMin && r.polishQualityMean<=1
-                && r.polishPowderMeanBonus>=0 && r.polishPowder!=null && r.runeSlack>=0 && r.runeObstacleBase>=0 && r.runeObstacleStep>=0 && r.runeBraidBase>=0 && r.runeBraidBase<=1 && r.runeBraidStep>=-1 && r.runeBraidStep<=1 && r.runePathMin>0 && r.runePathMax>=r.runePathMin && r.slotLevels!=null && Arrays.stream(r.runes).allMatch(n->n!=null&&n.name!=null&&n.template!=null&&n.cost!=null&&n.effect!=null&&n.amount>=0&&n.level>0&&n.weight>=0&&n.weight<=1))return r;
+                && r.polishPowderMeanBonus>=0 && r.polishPowder!=null && r.runeSlack>=0 && r.runeObstacleBase>=0 && r.runeObstacleStep>=0 && r.runeBraidBase>=0 && r.runeBraidBase<=1 && r.runeBraidStep>=-1 && r.runeBraidStep<=1 && r.runePathMin>0 && r.runePathMax>=r.runePathMin && r.slotLevels!=null
+                && r.runePortalPairs!=null && r.runePortalPairs.length==3 && Arrays.stream(r.runePortalPairs).allMatch(n->n>=0&&n<=2)
+                && r.runePortalOptional!=null && r.runePortalOptional.length==3 && r.runePortalLock!=null && r.runePortalLock.length==3 && r.runePortalDecoy!=null && r.runePortalDecoy.length==3
+                && r.runePortalMinSkip>=1 && r.runePortalMaxSkip>=r.runePortalMinSkip && r.runePortalMaxSkip<=24
+                && Arrays.stream(r.runes).allMatch(n->n!=null&&n.name!=null&&n.template!=null&&n.cost!=null&&n.effect!=null&&n.amount>=0&&n.level>0&&n.weight>=0&&n.weight<=1))return r;
         } catch(Exception ex){com.morrow.glorymod.GloryForge.LOGGER.warn("工艺配置读取失败",ex);}
         return defaults;
     }
@@ -57,6 +67,17 @@ public final class Rules {
     public float runeSlack=.15f, runeObstacleBase=.30f, runeObstacleStep=.06f;
     /** 灵纹迷宫（docs/59 v2）：死胡同编织比例 = runeBraidBase + 难度 × runeBraidStep（0.45/0.35/0.25，越大回路越多越好走）；最短解目标长度 = [runePathMin, runePathMax] × n 步。 */
     public float runeBraidBase=.45f, runeBraidStep=-.10f, runePathMin=2.0f, runePathMax=2.8f;
+    /** 灵纹迷宫传送阵（docs/60）：按难度 [普通,困难,极限]
+     *  - runePortalPairs：传送阵对数（普通 1 / 困难 1 / 极限 2）；
+     *  - runePortalOptional：该难度传送阵放在见证路径之外作「可选捷径」，par 仍按不传送计（普通）；
+     *  - runePortalLock：符眼全部点亮后传送阵才激活（极限）；
+     *  - runePortalDecoy：第二对为单向诱饵 A→B，不在见证路径上（极限）；
+     *  - runePortalMinSkip / runePortalMaxSkip：必需的传送至少/至多跳过多少步（必经难度）。 */
+    public int[] runePortalPairs={1,1,2};
+    public boolean[] runePortalOptional={true,false,false};
+    public boolean[] runePortalLock={false,false,true};
+    public boolean[] runePortalDecoy={false,false,true};
+    public int runePortalMinSkip=4, runePortalMaxSkip=12;
     /** 打磨（docs/54-A）：每次打磨按品质与剩余空间累积方向加成；单方向上限 polishMax（0.25=+25%）。 */
     public float polishGain=0.12f, polishMax=0.25f;
     /** 提升打磨（首次清理之后）的方向加成倍率（品质仍为随机正态分布）。 */

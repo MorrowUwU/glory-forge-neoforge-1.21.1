@@ -11,7 +11,8 @@ public final class TrialChecks {
         check(path!=null&&path.length>=2&&t.par==path.length-1);
         for(int i=1;i<path.length;i++){
             int a=path[i-1],b=path[i],dc=b%t.cols-a%t.cols,dr=b/t.cols-a/t.cols;
-            move(t,dr<0?0:dc>0?1:dr>0?2:3,r);
+            if(Math.abs(dc)+Math.abs(dr)==1)move(t,dr<0?0:dc>0?1:dr>0?2:3,r);
+            else check(t.position==b);
         }
         check(t.done&&t.errors==0&&t.steps==t.par&&t.next==t.rows&&t.quality(r)==r.caps[t.difficulty]);
     }
@@ -20,7 +21,7 @@ public final class TrialChecks {
         Rules r=new Rules();
         for(int d=0;d<3;d++)for(int seed=0;seed<256;seed++){
             Trial a=trial("rune",d,seed,r),b=trial("rune",d,seed,r);
-            check(Arrays.equals(a.grid,b.grid)&&Arrays.equals(a.walls,b.walls)&&a.cols==9+2*d&&a.rows==3+d&&a.par>=Math.round(r.runePathMin*a.cols)&&a.par<=Math.round(r.runePathMax*a.cols));solve(a,r);solve(b,r);
+            check(Arrays.equals(a.grid,b.grid)&&Arrays.equals(a.walls,b.walls)&&Arrays.equals(a.portals,b.portals)&&a.cols==9+2*d&&a.rows==3+d&&a.portalCount()==r.runePortalPairs[d]&&a.par>=Math.round(r.runePathMin*a.cols)&&a.par<=Math.round(r.runePathMax*a.cols));solve(a,r);solve(b,r);
             Trial hammer=trial("forge",d,seed,r);
             for(int i=0;i<10;i++){
                 int ms=hammer.time+200;
