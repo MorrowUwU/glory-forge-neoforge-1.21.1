@@ -48,6 +48,10 @@ public final class Trial {
     /** 符眼是否顺序不限（docs/70，极限默认开启）：开启时 eyeMask 记录已点亮位图，next=已点亮个数；顺序模式下用 next 即可。 */
     public boolean freeEyeOrder;
     public int eyeMask;
+    /** 每局随机词缀（docs/71）：空=无；取值 mist / no_undo / free_order / ice / portal_lock / tight_steps，生成时按 seed 从 Rules.runeAffixPool 抽取。 */
+    public String affix="";
+    /** 封印格（docs/71）：gateNeed[cell] &gt; 0 表示该格需已点亮至少 gateNeed[cell] 个符眼才可进入；长度 0 或旧存档缺失=无封印。 */
+    public int[] gateNeed=new int[0];
     /** 客户端「传送光弧」提示（transient，不参与存读档）：最近一次传送的发出端/落点与发生时刻（nanoTime 毫秒）。 */
     public transient int portalFxFrom,portalFxTo;
     public transient long portalFxAt;
@@ -106,7 +110,10 @@ public final class Trial {
         int pairs=at(rules.runePortalPairs,diff,0);
         pairs=Math.clamp(pairs,0,2);
         boolean optional=pairs>0 && flag(rules.runePortalOptional,diff);
-        boolean lock=pairs>0 && !optional && flag(rules.runePortalLock,diff);
+        String affix=rollAffix(rules,diff);
+        this.affix=affix;
+        boolean freeOrder=flag(rules.runeFreeEyeOrder,diff)||"free_order".equals(affix);
+        boolean lock=pairs>0 && !optional && (flag(rules.runePortalLock,diff)||"portal_lock".equals(affix));
         boolean decoy=pairs>=2 && !optional && flag(rules.runePortalDecoy,diff);
         int minSkip=Math.max(1,rules.runePortalMinSkip), maxSkip=Math.max(minSkip,rules.runePortalMaxSkip);
         Random rnd=new Random(seed^0x9E3779B97F4A7C15L);
@@ -128,11 +135,49 @@ public final class Trial {
                 else res=tryRequired(n,eyes,walls,s,g,plain,minLen,maxLen,minSkip,maxSkip,decoy,lock,rnd);
             }
         }
-        if(res==null){ carveFallback(n,eyes,rules,diff); return; }
+        if(res==null){ carveFallback(n,eyes,rules,diff,freeOrder); return; }
         int[] eyeCells=new int[eyes];
         for(int k=0;k<eyes;k++)eyeCells[k]=res.path[res.eyeIdx[k]];
-        buildBoard(n,res.start,res.goal,eyeCells,res.walls,res.path,res.portals,res.oneWay,res.lock,flag(rules.runeFreeEyeOrder,diff));
-        placeIce(rules,diff,res.path);
+        buildBoard(n,res.start,res.goal,eyeCells,res.walls,res.path,res.portals,res.oneWay,res.lock||lock,freeOrder);
+        placeGates(rules,diff,res.path,eyes);
+        placeIce(rules,diff,res.path,"ice".equals(affix)?1:0);
+    }
+
+    /** 词缀显示名；未知/空返回空串。 */
+    public static String affixName(String a){
+        if(a==null)return "";
+        return switch(a){
+            case "mist" -> "迷雾";
+            case "no_undo" -> "无回刀";
+            case "free_order" -> "符眼乱序";
+            case "ice" -> "冰面+1";
+            case "portal_lock" -> "传送阵锁定";
+            case "tight_steps" -> "步数零容差";
+            default -> "";
+        };
+    }
+    private static final java.util.Set<String> AFFIXES=java.util.Set.of("mist","no_undo","free_order","ice","portal_lock","tight_steps");
+    /** 每局词缀（docs/71）：用独立种子随机（不影响迷宫生成用的 rnd），与已有规则重复的自动跳过。 */
+    private String rollAffix(Rules rules,int diff){
+        if(!flag(rules.runeAffixEnabled,diff))return "";
+        String pool=rules.runeAffixPool; if(pool==null||pool.isBlank())return "";
+        List<String> cands=new ArrayList<>();
+        for(String raw:pool.split(",")){
+            String s=raw.trim();
+            if(s.isEmpty()||!AFFIXES.contains(s))continue;
+            if(s.equals("free_order")&&flag(rules.runeFreeEyeOrder,diff))continue;
+            if(s.equals("portal_lock")&&(flag(rules.runePortalLock,diff)||flag(rules.runePortalOptional,diff)||at(rules.runePortalPairs,diff,0)<=0))continue;
+            if(s.equals("no_undo")&&at(rules.runeUndos,diff,-1)==0)continue;
+            if(s.equals("mist")&&at(rules.runeFogRadius,diff,0)>0)continue;
+            cands.add(s);
+        }
+        if(cands.isEmpty())return "";
+        // splitmix64 混合种子：java.util.Random 在相邻小种子下前几次抽取高度相关，不能直接用来抽词缀
+        long z=seed+0x9E3779B97F4A7C15L*(diff+1L)+0x4146464958L;
+        z=(z^(z>>>30))*0xBF58476D1CE4E5B9L;
+        z=(z^(z>>>27))*0x94D049BB133111EBL;
+        z=z^(z>>>31);
+        return cands.get((int)Long.remainderUnsigned(z,cands.size()));
     }
 
     /** 无传送阵（配置关闭）：见证路径即普通最短路。 */
@@ -234,15 +279,16 @@ public final class Trial {
     }
 
     /** 兜底盘面（极端情况）：横穿走廊，无传送阵。 */
-    private void carveFallback(int n,int eyes,Rules rules,int diff){
+    private void carveFallback(int n,int eyes,Rules rules,int diff,boolean freeOrder){
         int total=n*n; int[] walls=new int[total]; Arrays.fill(walls,0b1111);
         for(int c=0;c<n-1;c++){walls[c]&=~WALL_E;walls[c+1]&=~WALL_W;}
         walls[0]&=~WALL_W; walls[n-1]&=~WALL_E;
         int[] path=new int[n]; for(int i=0;i<n;i++)path[i]=i;
         int[] eyeCells=new int[Math.min(eyes,n-2)];
         for(int k=0;k<eyeCells.length;k++)eyeCells[k]=1+k;
-        buildBoard(n,0,n-1,eyeCells,walls,path,new int[0],new boolean[0],false,flag(rules.runeFreeEyeOrder,diff));
-        placeIce(rules,diff,path);
+        buildBoard(n,0,n-1,eyeCells,walls,path,new int[0],new boolean[0],false,freeOrder);
+        placeGates(rules,diff,path,eyes);
+        placeIce(rules,diff,path,"ice".equals(affix)?1:0);
     }
 
     /** 随机回溯（迭代版）生成完美迷宫：每个格四面初始有墙，向未访问邻居凿通。 */
@@ -398,6 +444,7 @@ public final class Trial {
         this.portalOneWay=oneWay==null?new boolean[0]:oneWay.clone();
         this.portalLock=lock;
         this.freeEyeOrder=freeOrder;
+        this.gateNeed=new int[total];
         eyeMask=0; undosUsed=0;
         cols=n; rows=eyeCells.length; par=path.length-1; goal=goalCell; position=start;
         solution=path.clone();
@@ -405,20 +452,44 @@ public final class Trial {
         next=0; errors=0; steps=0; time=0; done=false;
     }
 
-    /** 在见证路径之外随机放置冰面滑行格（docs/70），不影响已保证的解法。 */
-    private void placeIce(Rules rules,int diff,int[] path){
-        int count=Math.max(0,at(rules.runeIceCount,diff,0));
-        if(count<=0||grid==null)return;
+    /** 在见证路径之外随机放置封印格（docs/71）：gateNeed[cell]=ng 表示点亮至少 ng 个符眼后才可进入；不占解法路径。 */
+    private void placeGates(Rules rules,int diff,int[] path,int eyes){
+        int count=Math.max(0,Math.min(24,at(rules.runeGateCount,diff,0)));
+        if(count<=0||grid==null||eyes<=0)return;
         int total=grid.length;
         boolean[] reserved=new boolean[total];
         if(path!=null)for(int c:path)if(c>=0&&c<total)reserved[c]=true;
         if(portals!=null)for(int c:portals)if(c>=0&&c<total)reserved[c]=true;
         int[] cand=new int[total]; int cnt=0;
         for(int i=0;i<total;i++)if(grid[i]==OPEN && !reserved[i])cand[cnt++]=i;
+        Random rnd=new Random(seed^0x6A7E5EA1L^(diff*0x9E3779B9L));
+        for(int i=cnt-1;i>0;i--){int j=rnd.nextInt(i+1);int t=cand[i];cand[i]=cand[j];cand[j]=t;}
+        int placed=Math.min(count,cnt);
+        for(int i=0;i<placed;i++){
+            int need=Math.max(1,Math.min(eyes,1+i*eyes/Math.max(1,placed)));
+            gateNeed[cand[i]]=need;
+        }
+    }
+
+    /** 在见证路径之外随机放置冰面滑行格（docs/70/71），不影响已保证的解法；extra 为词缀追加数量。 */
+    private void placeIce(Rules rules,int diff,int[] path,int extra){
+        int count=Math.max(0,at(rules.runeIceCount,diff,0)+Math.max(0,extra));
+        if(count<=0||grid==null)return;
+        int total=grid.length;
+        boolean[] reserved=new boolean[total];
+        if(path!=null)for(int c:path)if(c>=0&&c<total)reserved[c]=true;
+        if(portals!=null)for(int c:portals)if(c>=0&&c<total)reserved[c]=true;
+        int[] cand=new int[total]; int cnt=0;
+        for(int i=0;i<total;i++)if(grid[i]==OPEN && !reserved[i] && gateNeedAt(i)==0)cand[cnt++]=i;
         Random rnd=new Random(seed^0x51CE5EEDBEEFL^(diff*0x9E3779B9L));
         for(int i=cnt-1;i>0;i--){int j=rnd.nextInt(i+1);int t=cand[i];cand[i]=cand[j];cand[j]=t;}
         for(int i=0;i<count&&i<cnt;i++)grid[cand[i]]=ICE;
     }
+
+    /** 封印格需要的已点亮符眼数（无封印/越界/旧存档返回 0）。 */
+    public int gateNeedAt(int cell){return gateNeed!=null&&cell>=0&&cell<gateNeed.length?gateNeed[cell]:0;}
+    /** 该格是否仍被封印（需已点亮符眼数不足）。 */
+    public boolean gateClosed(int cell){int need=gateNeedAt(cell);return need>0&&next<need;}
 
     private boolean seen(int cell){for(int i=0;i<trailLen;i++)if(trail[i]==cell)return true;return false;}
     /** 该格是否已被刻入路径（客户端渲染传送阵「用过变灰」与旧痕判断用）。 */
@@ -426,7 +497,7 @@ public final class Trial {
     /** 已刻路径长度（渲染迷雾视野时用）；trail 越界按 0 处理。 */
     public int trailCount(){return trail==null?0:Math.min(Math.max(0,trailLen),trail.length);}
     /** 本难度每局回刀上限（-1=不限）。 */
-    public int undoLimit(Rules r){return at(r==null?null:r.runeUndos,Math.clamp(difficulty,0,2),-1);}
+    public int undoLimit(Rules r){if("no_undo".equals(affix))return 0;return at(r==null?null:r.runeUndos,Math.clamp(difficulty,0,2),-1);}
     /** 剩余回刀次数（-1=不限）。 */
     public int undosLeft(Rules r){int lim=undoLimit(r);return lim<0?-1:Math.max(0,lim-Math.max(0,undosUsed));}
     /** 第 idx 个符眼是否已点亮（顺序与自由顺序两种模式统一）。 */
@@ -577,6 +648,7 @@ public final class Trial {
                 if(c<0||rw<0||c>=cols||rw>=cols){errors++;feedback="刻歪 · 边界";steps++;time=ms;return true;}
                 int p=rw*cols+c, cell=grid[p];
                 if(cell==GOAL && !eyesDone()){errors++;feedback="符眼未点全 "+next+"/"+rows;steps++;time=ms;return true;}
+                if(gateClosed(p)){errors++;feedback="刻歪 · 封印未解（需点亮 "+gateNeedAt(p)+" 个符眼）";steps++;time=ms;return true;}
                 int prev=trailLen>=2?trail[trailLen-2]:-1;
                 if(p==prev){ // 踩回上一步=回刀（计入回刀次数；免费次数用尽后仍可回，但记一次刻歪）
                     int lim=undoLimit(r);
@@ -637,6 +709,7 @@ public final class Trial {
                         if(sc<0||sr<0||sc>=cols||sr>=cols)break;
                         int q=sr*cols+sc, qc=grid[q];
                         if(qc!=OPEN && qc!=ICE)break; // 符眼 / 出口 / 传送阵前停住
+                        if(gateNeedAt(q)>0)break;       // 封印格前停住（不滑进封印）
                         if(seen(q))break;              // 不滑回旧痕
                         if(trailLen>=trail.length)break;
                         trail[trailLen++]=q; position=q; steps++; slid=true;
@@ -674,8 +747,9 @@ public final class Trial {
         if(kind.equals("polish")) return polishQuality(r);
         float raw=switch(kind){
             case "rune" -> {
-                // 灵纹迷宫：刻歪按 wallPenalty 扣；步数超过「标准步数 + runeSlack 容差」的部分按 slowPenalty 折算（与时间无关）
-                int slack=Math.round(par*Math.max(0f,r.runeSlack));
+                // 灵纹迷宫：刻歪按 wallPenalty 扣；步数超过「标准步数 + runeSlack 容差」的部分按 slowPenalty 折算（与时间无关）；词缀 tight_steps 把容差清零
+                float slackFactor="tight_steps".equals(affix)?0f:Math.max(0f,r.runeSlack);
+                int slack=Math.round(par*slackFactor);
                 int extra=Math.max(0,steps-par-slack);
                 yield 1-errors*r.wallPenalty-(par<=0?0f:(extra/(float)par)*r.slowPenalty);
             }

@@ -83,6 +83,10 @@ public final class CraftScreen extends Screen {
     private static final int ICE_FLOOR=0xFF2B4A5E;
     private static final int ICE_USED=0xFF3F6A82;
     private static final int ICE_EDGE=0xFF8FD0F0;
+    /** 灵纹迷宫封印格（docs/71）：未解封的暗红底/边线，解封后暗铜底。 */
+    private static final int GATE_CLOSED=0xFF4A2338;
+    private static final int GATE_OPEN=0xFF3A2C22;
+    private static final int GATE_EDGE=0xFFC06A8A;
     /** 打磨九宫格 9 步对应的离散工序（docs/54-A2：粗磨→琢孔→拉线→整平→抛光）。 */
     private static final String[] POLISH_STEPS={"粗磨","粗磨","琢孔","琢孔","拉线","拉线","整平","整平","抛光"};
 
@@ -1557,8 +1561,13 @@ public final class CraftScreen extends Screen {
                 int left=x+16+(244-size)/2, top=y+36;
                 int floorCol=0xFF2C2117, wallCol=0xFFB0803C, trailLine=0xFFE7C07A;
                 int fog=Math.max(0,Math.min(4,at(r.runeFogRadius,dd)));
+                if("mist".equals(t.affix))fog=Math.max(1,fog); // 词缀「迷雾」（docs/71）
                 boolean[] vis=fog>0?runeVisible(t,fog,n):null;
-                int iceCount=at(r.runeIceCount,dd,0);
+                int iceCount=0, gateCount=0;
+                for(int i=0;i<t.grid.length;i++){
+                    if(t.grid[i]==Trial.ICE)iceCount++;
+                    if(t.gateNeedAt(i)>0)gateCount++;
+                }
                 g.fill(left-5,top-5,left+size+5,top+size+5,0xFF0F0A06);
                 g.fill(left-3,top-3,left+size+3,top+size+3,FRAME);
                 g.fill(left,top,left+size,top+size,floorCol);
@@ -1570,7 +1579,20 @@ public final class CraftScreen extends Screen {
                 for(int i=0;i<t.grid.length;i++){
                     if(vis!=null && !vis[i])continue;
                     int a=left+i%n*cs, b=top+i/n*cs;
-                    if(t.grid[i]==Trial.ICE){
+                    if(t.gateNeedAt(i)>0){
+                        // 封印格（docs/71）：未解封=暗红底+四道栅栏+需求符眼数；解封后=暗铜底
+                        boolean closed=t.gateClosed(i);
+                        g.fill(a+2,b+2,a+cs-2,b+cs-2,closed?GATE_CLOSED:GATE_OPEN);
+                        if(closed){
+                            int q=Math.max(2,cs/4);
+                            g.fill(a+q,b+2,a+q+2,b+cs-2,GATE_EDGE);g.fill(a+cs-q-2,b+2,a+cs-q,b+cs-2,GATE_EDGE);
+                            g.fill(a+2,b+q,a+cs-2,b+q+2,GATE_EDGE);g.fill(a+2,b+cs-q-2,a+cs-2,b+cs-q,GATE_EDGE);
+                            int md=Math.min(cs-4,15);
+                            runeDigit(g,t.gateNeedAt(i),a+cs/2,b+cs/2,md>=11?2:1,WHITE);
+                        } else if(used[i]){
+                            g.fill(a+1,b+1,a+cs-1,b+cs-1,CELL_HOVER);
+                        }
+                    } else if(t.grid[i]==Trial.ICE){
                         g.fill(a+2,b+2,a+cs-2,b+cs-2,used[i]?ICE_USED:ICE_FLOOR);
                         g.fill(a+4,b+4,a+cs-4,b+5,ICE_EDGE);g.fill(a+4,b+cs-5,a+cs-4,b+cs-4,ICE_EDGE);
                     } else if(used[i]){
@@ -1700,10 +1722,13 @@ public final class CraftScreen extends Screen {
                     if(portalCount>1){text(g,rx,py,"C→D 单向诱饵（只去不回）",GOLD);py+=12;}
                     if(t.portalLock){text(g,rx,py,t.eyesDone()?"符眼已亮 · 传送阵激活":"符眼全亮后传送阵才激活",t.eyesDone()?OK:ACCENT);py+=12;}
                 }
+                String affixName=Trial.affixName(t.affix);
+                if(!affixName.isEmpty()){text(g,rx,py,"词缀 · "+affixName,ACCENT);py+=12;}
                 String extra="";
-                if(iceCount>0)extra+="冰面会滑行 ";
-                if(fog>0)extra+="迷雾 "+fog+" 格";
-                if(!extra.isEmpty()){text(g,rx,py,extra.trim(),ACCENT);py+=12;}
+                if(iceCount>0)extra+="冰面 "+iceCount+" ";
+                if(gateCount>0)extra+="封印 "+gateCount+" ";
+                if(fog>0)extra+="迷雾 "+fog;
+                if(!extra.isBlank()){text(g,rx,py,extra.trim(),ACCENT);py+=12;}
                 text(g,rx,py,"亮线是已刻路径，旧痕不可再走",DIM);py+=12;
                 text(g,rx,py,t.freeEyeOrder?"撞墙 / 提前出口 / 旧痕 = 刻歪":"撞墙 / 乱序 / 提前出口 = 刻歪",DIM);
                 if(!t.feedback.isEmpty())text(g,rx,240,font.plainSubstrByWidth("· "+t.feedback,188),ACCENT);

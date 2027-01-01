@@ -59,6 +59,9 @@ public final class Rules {
                 if(r.runeFogRadius==null||r.runeFogRadius.length!=3) r.runeFogRadius=d.runeFogRadius;
                 if(r.runeIceCount==null||r.runeIceCount.length!=3) r.runeIceCount=d.runeIceCount;
                 if(r.runeFreeEyeOrder==null||r.runeFreeEyeOrder.length!=3) r.runeFreeEyeOrder=d.runeFreeEyeOrder;
+                if(r.runeGateCount==null||r.runeGateCount.length!=3) r.runeGateCount=d.runeGateCount;
+                if(r.runeAffixEnabled==null||r.runeAffixEnabled.length!=3) r.runeAffixEnabled=d.runeAffixEnabled;
+                if(r.runeAffixPool==null) r.runeAffixPool=d.runeAffixPool;
                 if(!(r.sheathWeightFactor>=0.05f&&r.sheathWeightFactor<=2f)) r.sheathWeightFactor=d.sheathWeightFactor;
             }
             if(r!=null && r.caps.length==3 && r.caps[0]>0 && r.caps[0]<=r.caps[1] && r.caps[1]<1 && r.caps[2]==1 && r.runes.length>0 && r.runes.length<=16 && r.periodMs>500 && r.complexityPerHit>0 && r.partsPerHit>0 && r.maxBaseHits>=2 && r.complexityPeriodMs>=0 && r.complexityWindowFactor>=0 && r.overchargePerHit>=0 && r.maxExtraGroups>=1 && r.maxQuality>=1 && r.good>=r.perfect && r.perfect>0 && r.decayAt>0 && r.polishMs>0 && r.mazeMs>0 && r.retryCap>0 && r.polishSlots>0 && r.durabilityLock>=1 && r.switchCost>=0 && r.mazeFacesStep>0 && r.facesPerLevel>0 && r.minPeriodMs>0 && r.extraHits>0 && r.minimumIntegrity>=0 && r.minimumIntegrity<=1 && r.guarantee<r.floor && r.polishGain>=0 && r.polishImproveScale>=0 && r.polishMax>0 && r.polishCost!=null && r.polishChargePerDurability>=0 && r.polishChargePerHit>=0
@@ -73,6 +76,8 @@ public final class Rules {
                 && r.runeFogRadius!=null && r.runeFogRadius.length==3 && Arrays.stream(r.runeFogRadius).allMatch(n->n>=0&&n<=4)
                 && r.runeIceCount!=null && r.runeIceCount.length==3 && Arrays.stream(r.runeIceCount).allMatch(n->n>=0&&n<=24)
                 && r.runeFreeEyeOrder!=null && r.runeFreeEyeOrder.length==3
+                && r.runeGateCount!=null && r.runeGateCount.length==3 && Arrays.stream(r.runeGateCount).allMatch(n->n>=0&&n<=24)
+                && r.runeAffixEnabled!=null && r.runeAffixEnabled.length==3 && r.runeAffixPool!=null
                 && Arrays.stream(r.runes).allMatch(n->n!=null&&n.name!=null&&n.template!=null&&n.cost!=null&&n.effect!=null&&n.amount>=0&&n.level>0&&n.weight>=0&&n.weight<=1))return r;
         } catch(Exception ex){com.morrow.glorymod.GloryForge.LOGGER.warn("工艺配置读取失败",ex);}
         return defaults;
@@ -112,12 +117,19 @@ public final class Rules {
      *  - runeUndos：每局免费回刀次数（-1=不限），踩回上一步与 Z 键共用次数；用尽后仍可回刀，但每次记一次刻歪；
      *  - runeFogRadius：迷雾视野半径（0=全图可见，默认关闭：迷雾探索会大幅超出 par 步数而压低品质，作为自选硬核项），只显示已刻路径周围该半径内的格；
      *  - runeIceCount：冰面滑行格数量，进入后沿方向滑到不能再滑（只摆在见证路径之外）；
-     *  - runeFreeEyeOrder：符眼顺序不限，点全所有符眼才放行出口（极限默认开启）。 */
+     *  - runeFreeEyeOrder：符眼顺序不限，点全所有符眼才放行出口（极限默认开启）；
+     *  - runeGateCount：封印格数量（docs/71），只摆在见证路径之外，点亮 next ≥ gateNeed 个符眼后解封；
+     *  - runeAffixEnabled：是否每局随机抽 1 条词缀（docs/71，按难度；极限默认开启）；
+     *  - runeAffixPool：词缀池（逗号分隔：mist 迷雾 / no_undo 无回刀 / free_order 符眼乱序 / ice 冰面+1 / portal_lock 传送阵锁定 / tight_steps 步数零容差），
+     *    与当前难度已有规则重复的词缀会被自动跳过。 */
     public boolean[] runeNumberNextOnly={true,true,true};
     public int[] runeUndos={3,2,1};
     public int[] runeFogRadius={0,0,0};
     public int[] runeIceCount={0,1,2};
     public boolean[] runeFreeEyeOrder={false,false,true};
+    public int[] runeGateCount={1,2,3};
+    public boolean[] runeAffixEnabled={false,false,true};
+    public String runeAffixPool="mist,no_undo,free_order,ice,portal_lock,tight_steps";
     /** 灵纹迷宫传送阵（docs/67）：按难度 [普通,困难,极限]
      *  - runePortalPairs：传送阵对数（普通 1 / 困难 1 / 极限 2）；
      *  - runePortalOptional：该难度传送阵放在见证路径之外作「可选捷径」，par 仍按不传送计（普通）；

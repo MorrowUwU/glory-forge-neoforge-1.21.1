@@ -75,6 +75,8 @@ class CraftTrialTest {
         t.undosUsed = 0;
         t.freeEyeOrder = false;
         t.eyeMask = 0;
+        t.affix = "";
+        t.gateNeed = new int[0];
         return t;
     }
 
@@ -86,8 +88,9 @@ class CraftTrialTest {
                 Trial a = trial("rune", d, seed, r);
                 Trial b = trial("rune", d, seed, r);
                 check(Arrays.equals(a.grid, b.grid) && Arrays.equals(a.walls, b.walls), "same seed -> same board");
-                check(Arrays.equals(a.portals, b.portals) && Arrays.equals(a.solution, b.solution) && a.par == b.par,
-                        "same seed -> same portals and witness path");
+                check(Arrays.equals(a.portals, b.portals) && Arrays.equals(a.solution, b.solution) && a.par == b.par
+                                && Arrays.equals(a.gateNeed, b.gateNeed) && java.util.Objects.equals(a.affix, b.affix),
+                        "same seed -> same portals, gates, affix and witness path");
                 assertEquals(9 + 2 * d, a.cols, "maze size follows difficulty");
                 assertEquals(3 + d, a.rows, "eye count follows difficulty");
                 assertTrue(a.par >= Math.round(r.runePathMin * a.cols) && a.par <= Math.round(r.runePathMax * a.cols),
@@ -325,8 +328,24 @@ class CraftTrialTest {
                 }
                 check(start >= 0 && goal >= 0 && start != goal, "single start and goal");
                 assertEquals(eyes, eyeCells, "all eyes present");
-                assertEquals(r.runeIceCount[d], iceCells, "ice cells follow difficulty config");
-                assertEquals(r.runeFreeEyeOrder[d], t.freeEyeOrder, "free eye order follows difficulty config");
+                boolean iceAffix = "ice".equals(t.affix);
+                assertEquals(r.runeIceCount[d] + (iceAffix ? 1 : 0), iceCells, "ice cells follow difficulty config + affix");
+                assertEquals(r.runeFreeEyeOrder[d] || "free_order".equals(t.affix), t.freeEyeOrder,
+                        "free eye order follows difficulty config + affix");
+                if (r.runeAffixEnabled[d]) {
+                    check(t.affix != null && !t.affix.isEmpty(), "enabled affix always rolls one");
+                } else {
+                    check(t.affix == null || t.affix.isEmpty(), "disabled affix stays empty");
+                }
+                int gateCells = 0;
+                for (int i = 0; i < n * n; i++) {
+                    int need = t.gateNeedAt(i);
+                    if (need <= 0) continue;
+                    gateCells++;
+                    check(need >= 1 && need <= eyes, "gate requirement within eye count");
+                    assertEquals(1, t.grid[i], "gate cells are ordinary corridor cells");
+                }
+                assertEquals(r.runeGateCount[d], gateCells, "gate count follows difficulty config");
                 check(start % n == 0 && goal % n == n - 1, "entrance on left border and exit on right border");
                 check((t.walls[start] & 8) == 0, "outer wall opened at entrance");
                 check((t.walls[goal] & 2) == 0, "outer wall opened at exit");
@@ -397,6 +416,7 @@ class CraftTrialTest {
                     int cell = path[i];
                     check(cell >= 0 && cell < n * n && !used[cell], "solution is a simple path");
                     check(t.grid[cell] != Trial.ICE, "ice cells never sit on the witness path");
+                    assertEquals(0, t.gateNeedAt(cell), "gates never sit on the witness path");
                     used[cell] = true;
                     if (i > 0) {
                         int a = path[i - 1];
@@ -768,5 +788,88 @@ class CraftTrialTest {
         check(s.position == 1 && s.steps == 1 && s.trailLen == 2 && s.next == 0 && s.errors == 0,
                 "ice stops on itself before an eye cell");
         check(s.feedback.contains("无法滑动"), "blocked slide feedback: " + s.feedback);
+    }
+
+    @Test
+    void runeGateBlocksUntilEnoughEyesLit() {
+        Rules r = new Rules();
+        // 3×3：0=起点，3=符眼0，8=终点；1 号格是需 1 个符眼的封印格
+        int[] g = {2, 1, 1, 4, 1, 1, 1, 1, 3};
+        Trial t = board(0, r, 3, 1, g);
+        t.gateNeed = new int[]{0, 1, 0, 0, 0, 0, 0, 0, 0};
+        check(t.gateClosed(1), "gate is closed before any eye is lit");
+        move(t, 1, r); // 0 -> 1：封印未解 → 刻歪、原地不动
+        check(t.errors == 1 && t.position == 0 && t.feedback.contains("封印"), "closed gate rejects entry: " + t.feedback);
+        move(t, 2, r); // 0 -> 3：点亮符眼0
+        check(t.next == 1 && !t.gateClosed(1), "gate opens after enough eyes are lit");
+        move(t, 1, r); // 3 -> 4
+        move(t, 0, r); // 4 -> 1：封印已解，可正常进入
+        check(t.errors == 1 && t.position == 1 && t.steps == 4, "open gate is walkable like a normal corridor");
+
+        // 需要 2 个符眼才开的封印：点亮 1 个时仍关闭
+        Trial two = board(1, r, 3, 2, new int[]{2, 1, 1, 4, 1, 5, 1, 1, 3});
+        two.gateNeed = new int[]{0, 0, 2, 0, 0, 0, 0, 0, 0};
+        move(two, 1, r); // 0 -> 1（gate need 2 at cell 2）
+        move(two, 1, r); // 1 -> 2：仅点亮 1 个符眼，封印未解
+        check(two.errors == 1 && two.position == 1 && two.next == 0, "gate needing 2 eyes stays closed after 1 eye");
+    }
+
+    @Test
+    void runeAffixRollsDeterministicallyAndForcesEffects() {
+        Rules r = new Rules();
+        // 默认仅极限开启词缀；同 seed 结果一致且词缀分布在多条上（不是恒定一条）
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        java.util.Set<String> allowed = java.util.Set.of("mist", "no_undo", "ice", "tight_steps");
+        for (int seed = 0; seed < 64; seed++) {
+            Trial a = trial("rune", 2, seed, r);
+            Trial b = trial("rune", 2, seed, r);
+            assertEquals(a.affix, b.affix, "same seed -> same affix");
+            check(allowed.contains(a.affix), "default extreme pool skips redundant affixes: " + a.affix);
+            seen.add(a.affix);
+        }
+        check(seen.size() >= 2, "affix roll is not stuck on one value: " + seen);
+        check(trial("rune", 1, 5, r).affix.isEmpty(), "hard has no affix by default");
+
+        // 用只含一个词缀的池强制验证每条效果（困难：free_order/portal_lock/no_undo 都未启用）
+        String[] all = {"mist", "no_undo", "free_order", "ice", "portal_lock", "tight_steps"};
+        for (String affix : all) {
+            Rules x = new Rules();
+            x.runeAffixEnabled = new boolean[]{true, true, true};
+            x.runeAffixPool = affix;
+            Trial t = trial("rune", 1, 11, x);
+            assertEquals(affix, t.affix, "forced pool yields the affix");
+            assertEquals(Trial.affixName(affix).isEmpty(), false, "affix has a display name");
+            int ice = 0;
+            for (int cell : t.grid) if (cell == Trial.ICE) ice++;
+            switch (affix) {
+                case "no_undo" -> {
+                    assertEquals(0, t.undoLimit(x), "no_undo removes free undos");
+                    assertEquals(0, t.undosLeft(x), "no_undo leaves zero free undos");
+                }
+                case "free_order" -> check(t.freeEyeOrder, "free_order enables free eye order");
+                case "ice" -> assertEquals(x.runeIceCount[1] + 1, ice, "ice affix adds one ice cell");
+                case "portal_lock" -> check(t.portalLock, "portal_lock locks the portal until all eyes are lit");
+                case "tight_steps" -> {
+                    Rules y = new Rules();
+                    y.runeAffixEnabled = new boolean[]{true, true, true};
+                    y.runeAffixPool = affix;
+                    y.caps = new float[]{1f, 1f, 1f};
+                    Trial q = trial("rune", 1, 11, y);
+                    q.steps = q.par + 1;
+                    q.errors = 0;
+                    q.done = true;
+                    float tight = q.quality(y);
+                    assertEquals(1f - y.slowPenalty / q.par, tight, 1e-4, "tight_steps removes the step slack");
+                    Rules z = new Rules();
+                    z.caps = new float[]{1f, 1f, 1f};
+                    Trial normal = trial("rune", 1, 11, z);
+                    normal.steps = normal.par + 1;
+                    normal.errors = 0;
+                    normal.done = true;
+                    assertEquals(1f, normal.quality(z), 1e-4, "without tight_steps the 5% slack still absorbs one step");
+                }
+                default -> check("mist".equals(affix), "mist is recognized");
+            }
+        }
     }
 }
