@@ -295,7 +295,10 @@ public final class CraftScreen extends Screen {
         int errBefore=t.errors;
         play(dir);
         heldLastMs=ms;
-        if(t.errors>errBefore)heldBlockedDir=dir;
+        if(t.errors>errBefore){heldBlockedDir=dir;return;}
+        // 冰面滑行停住（停在冰面上）或刚刚失误：同方向停止自动连发，松手/换方向再恢复，
+        // 否则按住方向键滑停后的下一拍会自动再走一步并撞墙/封印记刻歪。
+        if(!t.done && t.grid!=null && t.position>=0 && t.position<t.grid.length && t.grid[t.position]==Trial.ICE)heldBlockedDir=dir;
     }
     @Override public void tick(){
         super.tick();
@@ -1730,7 +1733,7 @@ public final class CraftScreen extends Screen {
                 if(fog>0)extra+="迷雾 "+fog;
                 if(!extra.isBlank()){text(g,rx,py,extra.trim(),ACCENT);py+=12;}
                 text(g,rx,py,"亮线是已刻路径，旧痕不可再走",DIM);py+=12;
-                text(g,rx,py,t.freeEyeOrder?"撞墙 / 提前出口 / 旧痕 = 刻歪":"撞墙 / 乱序 / 提前出口 = 刻歪",DIM);
+                text(g,rx,py,t.freeEyeOrder?"撞墙 / 封印 / 提前出口 / 旧痕=刻歪":"撞墙 / 乱序 / 封印 / 提前出口=刻歪",DIM);
                 if(!t.feedback.isEmpty())text(g,rx,240,font.plainSubstrByWidth("· "+t.feedback,188),ACCENT);
                 button(g,16,276,208,"放弃并重选",this::reset);button(g,236,276,208,"保存并返回",this::onClose);
                 return;

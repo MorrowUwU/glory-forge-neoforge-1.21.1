@@ -457,18 +457,38 @@ public final class Trial {
         int count=Math.max(0,Math.min(24,at(rules.runeGateCount,diff,0)));
         if(count<=0||grid==null||eyes<=0)return;
         int total=grid.length;
+        int[] walls=this.walls; int n=cols;
         boolean[] reserved=new boolean[total];
         if(path!=null)for(int c:path)if(c>=0&&c<total)reserved[c]=true;
         if(portals!=null)for(int c:portals)if(c>=0&&c<total)reserved[c]=true;
-        int[] cand=new int[total]; int cnt=0;
-        for(int i=0;i<total;i++)if(grid[i]==OPEN && !reserved[i])cand[cnt++]=i;
-        Random rnd=new Random(seed^0x6A7E5EA1L^(diff*0x9E3779B9L));
-        for(int i=cnt-1;i>0;i--){int j=rnd.nextInt(i+1);int t=cand[i];cand[i]=cand[j];cand[j]=t;}
-        int placed=Math.min(count,cnt);
-        for(int i=0;i<placed;i++){
-            int need=Math.max(1,Math.min(eyes,1+i*eyes/Math.max(1,placed)));
-            gateNeed[cand[i]]=need;
+        // 优先放在岔路/走廊（至少两个可走邻格）：摆在死胡同尽头只会封住一个本来就没人去的格子，没有取舍意义；
+        // 主候选（非尽头）随机打乱后先用，只有数量不够时才用死胡同补，不能把两类混在一起洗牌。
+        int[] primary=new int[total], secondary=new int[total]; int pc=0, sc=0;
+        for(int i=0;i<total;i++){
+            if(grid[i]!=OPEN||reserved[i]||gateNeed[i]>0)continue;
+            if(openNeighbors(walls,n,i)>=2)primary[pc++]=i; else secondary[sc++]=i;
         }
+        Random rnd=new Random(seed^0x6A7E5EA1L^(diff*0x9E3779B9L));
+        for(int i=pc-1;i>0;i--){int j=rnd.nextInt(i+1);int t=primary[i];primary[i]=primary[j];primary[j]=t;}
+        for(int i=sc-1;i>0;i--){int j=rnd.nextInt(i+1);int t=secondary[i];secondary[i]=secondary[j];secondary[j]=t;}
+        int placed=Math.min(count,pc+sc);
+        for(int i=0;i<placed;i++){
+            int cell=i<pc?primary[i]:secondary[i-pc];
+            int need=Math.max(1,Math.min(eyes,1+i*eyes/Math.max(1,placed)));
+            gateNeed[cell]=need;
+        }
+    }
+
+    /** 该格在本迷宫内可走的邻格数（0~4），用于避开死胡同尽头。 */
+    private static int openNeighbors(int[] walls,int n,int cell){
+        int c=cell%n, r=cell/n, cnt=0;
+        for(int d=0;d<4;d++){
+            if((walls[cell]&(1<<d))!=0)continue;
+            int nc=c+DX[d], nr=r+DY[d];
+            if(nc<0||nr<0||nc>=n||nr>=n)continue;
+            cnt++;
+        }
+        return cnt;
     }
 
     /** 在见证路径之外随机放置冰面滑行格（docs/70/71），不影响已保证的解法；extra 为词缀追加数量。 */
@@ -632,7 +652,7 @@ public final class Trial {
                 if(cols<=0||grid==null||grid.length!=cols*cols||walls==null||walls.length!=cols*cols||trail==null||trail.length<cols*cols)return false;
                 if(steps>0 && ms-time<r.minStepMs)return false;
                 if(key==KEY_UNDO){ // 回刀（docs/70 起受次数限制）：撤销最后一步；最后一步是传送则连 A、B 两端一起撤回（传送阵恢复可用）
-                    if(trailLen<=1)return false;
+                    if(trailLen<=1){feedback="没有可撤回的步骤";return true;} // 起点按 Z 只给本地反馈，不再让服务端判定为非法输入而踢出试炼
                     int lim=undoLimit(r);
                     boolean over=lim>=0 && undosUsed>=lim; // 免费次数用尽后仍可回刀，但每次记一次刻歪（不卡死）
                     boolean tele=trailLen>=2 && portalJump(trail[trailLen-2],trail[trailLen-1]);

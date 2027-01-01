@@ -570,7 +570,9 @@ class CraftTrialTest {
         check(t.position == 7 && t.steps == 5 && t.trailLen == 3 && t.errors == 0,
                 "portal is usable again after the teleport is undone");
         Trial fresh = board(2, r, 3, 0, g);
-        assertFalse(fresh.accept(Trial.KEY_UNDO, 100, r), "undo without any step is rejected");
+        check(fresh.accept(Trial.KEY_UNDO, 100, r), "undo at the start is accepted as a no-op");
+        check(fresh.position == 0 && fresh.trailLen == 1 && fresh.steps == 0 && fresh.errors == 0
+                && fresh.feedback.contains("没有可撤回"), "undo at the start only gives feedback and changes nothing");
     }
 
     @Test
@@ -601,8 +603,9 @@ class CraftTrialTest {
         Rules r = new Rules();
         Trial t = board(2, r, 2, 1, new int[]{2, 4, 1, 3});
         assertFalse(t.accept(-1, 100, r), "negative direction key rejected");
-        assertFalse(t.accept(4, 100, r), "out-of-range direction key rejected");
-        assertEquals(0, t.steps, "rejected keys do not count as steps");
+        assertFalse(t.accept(5, 100, r), "out-of-range direction key rejected");
+        check(t.accept(Trial.KEY_UNDO, 100, r), "undo key at the start is a harmless no-op");
+        assertEquals(0, t.steps, "rejected keys and start undo do not count as steps");
         check(t.accept(1, 100, r), "first step accepted");
         check(t.accept(3, 250, r), "undo accepted at valid time gap");
         int stepsBefore = t.steps, posBefore = t.position;
@@ -819,7 +822,7 @@ class CraftTrialTest {
         Rules r = new Rules();
         // 默认仅极限开启词缀；同 seed 结果一致且词缀分布在多条上（不是恒定一条）
         java.util.Set<String> seen = new java.util.HashSet<>();
-        java.util.Set<String> allowed = java.util.Set.of("mist", "no_undo", "ice", "tight_steps");
+        java.util.Set<String> allowed = java.util.Set.of("no_undo", "ice", "tight_steps");
         for (int seed = 0; seed < 64; seed++) {
             Trial a = trial("rune", 2, seed, r);
             Trial b = trial("rune", 2, seed, r);
@@ -828,6 +831,7 @@ class CraftTrialTest {
             seen.add(a.affix);
         }
         check(seen.size() >= 2, "affix roll is not stuck on one value: " + seen);
+        check(!seen.contains("mist"), "mist stays out of the default pool (fog exploration hurts step score)");
         check(trial("rune", 1, 5, r).affix.isEmpty(), "hard has no affix by default");
 
         // 用只含一个词缀的池强制验证每条效果（困难：free_order/portal_lock/no_undo 都未启用）

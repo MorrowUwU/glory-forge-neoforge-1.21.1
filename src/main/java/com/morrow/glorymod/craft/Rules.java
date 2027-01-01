@@ -121,7 +121,7 @@ public final class Rules {
      *  - runeGateCount：封印格数量（docs/71），只摆在见证路径之外，点亮 next ≥ gateNeed 个符眼后解封；
      *  - runeAffixEnabled：是否每局随机抽 1 条词缀（docs/71，按难度；极限默认开启）；
      *  - runeAffixPool：词缀池（逗号分隔：mist 迷雾 / no_undo 无回刀 / free_order 符眼乱序 / ice 冰面+1 / portal_lock 传送阵锁定 / tight_steps 步数零容差），
-     *    与当前难度已有规则重复的词缀会被自动跳过。 */
+     *    与当前难度已有规则重复的词缀会被自动跳过；mist 默认不在池中（迷雾探索会大幅超出 par 步数而压低品质，需要时自行加回）。 */
     public boolean[] runeNumberNextOnly={true,true,true};
     public int[] runeUndos={3,2,1};
     public int[] runeFogRadius={0,0,0};
@@ -129,7 +129,7 @@ public final class Rules {
     public boolean[] runeFreeEyeOrder={false,false,true};
     public int[] runeGateCount={1,2,3};
     public boolean[] runeAffixEnabled={false,false,true};
-    public String runeAffixPool="mist,no_undo,free_order,ice,portal_lock,tight_steps";
+    public String runeAffixPool="no_undo,free_order,ice,portal_lock,tight_steps";
     /** 灵纹迷宫传送阵（docs/67）：按难度 [普通,困难,极限]
      *  - runePortalPairs：传送阵对数（普通 1 / 困难 1 / 极限 2）；
      *  - runePortalOptional：该难度传送阵放在见证路径之外作「可选捷径」，par 仍按不传送计（普通）；
