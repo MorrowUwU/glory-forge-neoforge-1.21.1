@@ -72,6 +72,9 @@ class CraftTrialTest {
         t.trail = new int[cols * cols];
         t.trail[0] = 0;
         t.trailLen = 1;
+        t.undosUsed = 0;
+        t.freeEyeOrder = false;
+        t.eyeMask = 0;
         return t;
     }
 
@@ -92,7 +95,7 @@ class CraftTrialTest {
                 int eyes = 0;
                 for (int cell : a.grid) {
                     check(cell != 0, "maze cells are corridors, not holes");
-                    if (cell >= 4) eyes++;
+                    if (cell >= 4 && cell < Trial.ICE) eyes++;
                 }
                 assertEquals(3 + d, eyes, "every eye is placed once");
 
@@ -308,19 +311,22 @@ class CraftTrialTest {
                 assertEquals(n, t.cols, "maze size follows difficulty");
                 assertEquals(n * n, t.grid.length, "grid is n*n");
                 check(t.walls != null && t.walls.length == n * n, "wall masks allocated");
-                int start = -1, goal = -1, eyeCells = 0;
+                int start = -1, goal = -1, eyeCells = 0, iceCells = 0;
                 for (int i = 0; i < t.grid.length; i++) {
                     int c = t.grid[i];
                     check(c != 0, "maze cells are corridors, not holes");
                     if (c == 2) start = i;
                     else if (c == 3) goal = i;
-                    else if (c >= 4) {
+                    else if (c == Trial.ICE) iceCells++;
+                    else if (c >= 4 && c < Trial.ICE) {
                         check(c - 4 < eyes, "eye index in range");
                         eyeCells++;
                     }
                 }
                 check(start >= 0 && goal >= 0 && start != goal, "single start and goal");
                 assertEquals(eyes, eyeCells, "all eyes present");
+                assertEquals(r.runeIceCount[d], iceCells, "ice cells follow difficulty config");
+                assertEquals(r.runeFreeEyeOrder[d], t.freeEyeOrder, "free eye order follows difficulty config");
                 check(start % n == 0 && goal % n == n - 1, "entrance on left border and exit on right border");
                 check((t.walls[start] & 8) == 0, "outer wall opened at entrance");
                 check((t.walls[goal] & 2) == 0, "outer wall opened at exit");
@@ -390,6 +396,7 @@ class CraftTrialTest {
                 for (int i = 0; i < path.length; i++) {
                     int cell = path[i];
                     check(cell >= 0 && cell < n * n && !used[cell], "solution is a simple path");
+                    check(t.grid[cell] != Trial.ICE, "ice cells never sit on the witness path");
                     used[cell] = true;
                     if (i > 0) {
                         int a = path[i - 1];
@@ -405,7 +412,7 @@ class CraftTrialTest {
                                     "only the main portal pair may jump the witness path");
                         }
                     }
-                    if (t.grid[cell] >= 4) {
+                    if (t.grid[cell] >= 4 && t.grid[cell] < Trial.ICE) {
                         assertEquals(4 + seenEyes, t.grid[cell], "eyes appear in numbering order along the solution");
                         seenEyes++;
                     }
@@ -427,7 +434,7 @@ class CraftTrialTest {
                         check(!t.portalOneWay[0] && t.portalOneWay[1], "second pair is one-way");
                         check(!used[t.portals[2]] && !used[t.portals[3]], "decoy pair stays off the witness path");
                         for (int i = 0; i < path.length; i++) {
-                            if (t.grid[path[i]] >= 4) check(i < jumpPos, "locked portal is entered only after every eye is lit");
+                            if (t.grid[path[i]] >= 4 && t.grid[path[i]] < Trial.ICE) check(i < jumpPos, "locked portal is entered only after every eye is lit");
                         }
                     } else {
                         check(!t.portalOneWay[0], "main portal pair is two-way");
@@ -674,5 +681,92 @@ class CraftTrialTest {
         assertTrue(p.polishSpotDone(0), "single-step spot is done once its only step is complete");
         assertEquals(0, p.polishSpotsLeft(), "no spot should remain visible/clickable after completion");
         assertEquals(1, p.polishPhase, "cleaning all spots moves straight to oiling");
+    }
+
+    @Test
+    void runeUndoIsLimitedPerDifficulty() {
+        Rules r = new Rules();
+        // 3×3 全通：0=起点，8=终点；困难默认回刀 1 次
+        int[] g = {2, 1, 1, 1, 1, 1, 1, 1, 3};
+        Trial t = board(2, r, 3, 0, g);
+        assertEquals(1, t.undosLeft(r), "extreme defaults to a single undo");
+        move(t, 1, r); // 0 -> 1
+        move(t, 3, r); // 1 -> 0：踩回上一步 = 回刀 #1（免费）
+        check(t.position == 0 && t.trailLen == 1 && t.undosUsed == 1 && t.errors == 0, "first undo succeeds for free");
+        assertEquals(0, t.undosLeft(r), "quota is used up");
+        move(t, 1, r); // 0 -> 1
+        move(t, 3, r); // 1 -> 0：超次回刀仍可退出，但记一次刻歪（不会把人困在死路里）
+        check(t.position == 0 && t.trailLen == 1 && t.undosUsed == 2 && t.errors == 1 && t.feedback.contains("超次"),
+                "step-back undo beyond the quota still works but counts as an error: " + t.feedback);
+        move(t, 1, r); // 0 -> 1
+        check(t.accept(Trial.KEY_UNDO, t.time + 150, r), "undo key accepted");
+        check(t.position == 0 && t.trailLen == 1 && t.undosUsed == 3 && t.errors == 2 && t.feedback.contains("超次"),
+                "undo key also works beyond the quota and adds one error");
+        move(t, 1, r); // 0 -> 1
+        move(t, 1, r); // 1 -> 2
+        move(t, 2, r); // 2 -> 5
+        move(t, 2, r); // 5 -> 8 终点
+        check(t.done && t.errors == 2, "finishes normally after the quota is spent");
+
+        Rules free = new Rules();
+        free.runeUndos = new int[]{-1, -1, -1};
+        Trial u = board(2, free, 3, 0, g);
+        assertEquals(-1, u.undosLeft(free), "-1 means unlimited");
+        for (int i = 0; i < 4; i++) {
+            move(u, 1, free);
+            move(u, 3, free);
+        }
+        check(u.position == 0 && u.errors == 0 && u.undosUsed == 4, "unlimited undos keep working");
+    }
+
+    @Test
+    void runeFreeEyeOrderAllowsAnyOrder() {
+        Rules r = new Rules();
+        // 2×2：0=起点，1=符眼 idx1（值 5），2=符眼 idx0（值 4），3=终点
+        Trial t = board(0, r, 2, 2, new int[]{2, 5, 4, 3});
+        t.freeEyeOrder = true;
+        t.eyeMask = 0;
+        t.next = 0;
+        move(t, 1, r); // 0 -> 1：先点亮编号 2 的符眼
+        check(t.next == 1 && t.eyeMask == 2 && t.eyeLit(1) && !t.eyeLit(0) && t.errors == 0,
+                "eye 2 can be lit before eye 1 in free-order mode");
+        check(!t.eyeNext(0) && !t.eyeNext(1), "free-order mode has no 'next' eye");
+        move(t, 2, r); // 1 -> 3：只点亮 1 个符眼，终点拒绝
+        check(t.errors == 1 && t.position == 1 && !t.done, "goal still waits for every eye");
+        move(t, 3, r); // 1 -> 0：回刀
+        check(t.position == 0 && t.eyeMask == 2, "undo keeps the lit eye");
+        move(t, 2, r); // 0 -> 2：再点亮编号 1 的符眼
+        check(t.next == 2 && t.eyeMask == 3 && t.eyesDone() && t.errors == 1, "both eyes lit out of order");
+        move(t, 1, r); // 2 -> 3 终点
+        check(t.done && t.errors == 1, "goal completes once all eyes are lit regardless of order");
+    }
+
+    @Test
+    void runeIceSlidesUntilBlockedAndCountsEveryCell() {
+        Rules r = new Rules();
+        // 4×4：row0 = 起点, 冰, 冰, 冰；row1 = 走道, 符眼0, 走道, 终点；其余走道
+        int[] g = {2, Trial.ICE, Trial.ICE, Trial.ICE,
+                1, 4, 1, 3,
+                1, 1, 1, 1,
+                1, 1, 1, 1};
+        Trial t = board(0, r, 4, 1, g);
+        move(t, 1, r); // 0 -> 1(冰) 滑到 2(冰) 滑到 3(冰)，东边出界停住
+        check(t.position == 3 && t.steps == 3 && t.trailLen == 4 && t.errors == 0,
+                "ice slides until the next cell is blocked: pos=" + t.position + " steps=" + t.steps);
+        check(t.feedback.contains("冰面滑行"), "slide feedback: " + t.feedback);
+        check(t.trail[0] == 0 && t.trail[1] == 1 && t.trail[2] == 2 && t.trail[3] == 3,
+                "every slid cell is carved into the trail");
+        move(t, 3, r); // 3 -> 2：踩回上一步回刀，只弹出一格
+        check(t.position == 2 && t.trailLen == 3 && t.undosUsed == 1, "undo pops one slid cell at a time");
+
+        // 3×3：row0 = 起点, 冰, 符眼；其余走道，8=终点 —— 冰面在符眼前停住
+        int[] h = {2, Trial.ICE, 4,
+                1, 1, 1,
+                1, 1, 3};
+        Trial s = board(0, r, 3, 1, h);
+        move(s, 1, r); // 0 -> 1(冰)；下一格 2 是符眼 → 停在冰上，不点亮
+        check(s.position == 1 && s.steps == 1 && s.trailLen == 2 && s.next == 0 && s.errors == 0,
+                "ice stops on itself before an eye cell");
+        check(s.feedback.contains("无法滑动"), "blocked slide feedback: " + s.feedback);
     }
 }

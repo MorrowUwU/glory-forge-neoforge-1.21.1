@@ -10,15 +10,35 @@ public final class Rules {
     public static class Format { public static final Gson JSON = new GsonBuilder().setPrettyPrinting().create(); }
     private static class Local { static final Rules VALUE = load(); }
     public static Rules get(){return Local.VALUE;}
+    /** 旧配置字段迁移：字段缺失或仍等于旧默认值时采用新默认，否则保留玩家自定义值。 */
+    private static float migrate(JsonObject obj,String key,float oldDef,float newDef,float current){
+        if(!obj.has(key)) return newDef;
+        return Math.abs(current-oldDef)<1e-9f?newDef:current;
+    }
     private static Rules load(){
         Path path=FMLPaths.CONFIGDIR.get().resolve("glory_craft.json");
         Rules defaults=new Rules();
         try {
             if(!Files.exists(path)) Files.writeString(path,Format.JSON.toJson(defaults));
-            Rules r=Format.JSON.fromJson(Files.readString(path),Rules.class);
+            String raw=Files.readString(path);
+            Rules r=Format.JSON.fromJson(raw,Rules.class);
             if(r!=null){
                 // 旧配置文件缺少新字段时回填默认值（Gson 直接分配对象，缺失字段为 0）
                 Rules d=defaults;
+                // v0 旧配置迁移（docs/70）：没有 configVersion 字段的配置，灵纹迷宫相关数值若缺失或仍是旧默认值，
+                // 升级到新的默认值；玩家自己改过的值保持不动。数值字段缺失时会被 Gson 读成 0，旧逻辑会把它当合法值。
+                try {
+                    JsonObject obj=JsonParser.parseString(raw).getAsJsonObject();
+                    if(!obj.has("configVersion")){
+                        r.wallPenalty=migrate(obj,"wallPenalty",.08f,.12f,r.wallPenalty);
+                        r.slowPenalty=migrate(obj,"slowPenalty",.45f,.60f,r.slowPenalty);
+                        r.runeSlack=migrate(obj,"runeSlack",.15f,.05f,r.runeSlack);
+                        r.runeBraidBase=migrate(obj,"runeBraidBase",.45f,.15f,r.runeBraidBase);
+                        r.runeBraidStep=migrate(obj,"runeBraidStep",-.10f,-.05f,r.runeBraidStep);
+                        r.configVersion=1;
+                    }
+                } catch(RuntimeException ignored){}
+                if(r.configVersion<=0) r.configVersion=1;
                 if(!(r.polishQualitySigma>0)) r.polishQualitySigma=d.polishQualitySigma;
                 if(!(r.polishQualityMean>0)) r.polishQualityMean=d.polishQualityMean;
                 if(!(r.polishQualityMin>0)) r.polishQualityMin=d.polishQualityMin;
@@ -34,6 +54,11 @@ public final class Rules {
                 if(r.runeMazeStep<0) r.runeMazeStep=d.runeMazeStep;
                 if(r.runeEyesBase<=0) r.runeEyesBase=d.runeEyesBase;
                 if(r.runeEyesStep<0) r.runeEyesStep=d.runeEyesStep;
+                if(r.runeNumberNextOnly==null||r.runeNumberNextOnly.length!=3) r.runeNumberNextOnly=d.runeNumberNextOnly;
+                if(r.runeUndos==null||r.runeUndos.length!=3) r.runeUndos=d.runeUndos;
+                if(r.runeFogRadius==null||r.runeFogRadius.length!=3) r.runeFogRadius=d.runeFogRadius;
+                if(r.runeIceCount==null||r.runeIceCount.length!=3) r.runeIceCount=d.runeIceCount;
+                if(r.runeFreeEyeOrder==null||r.runeFreeEyeOrder.length!=3) r.runeFreeEyeOrder=d.runeFreeEyeOrder;
                 if(!(r.sheathWeightFactor>=0.05f&&r.sheathWeightFactor<=2f)) r.sheathWeightFactor=d.sheathWeightFactor;
             }
             if(r!=null && r.caps.length==3 && r.caps[0]>0 && r.caps[0]<=r.caps[1] && r.caps[1]<1 && r.caps[2]==1 && r.runes.length>0 && r.runes.length<=16 && r.periodMs>500 && r.complexityPerHit>0 && r.partsPerHit>0 && r.maxBaseHits>=2 && r.complexityPeriodMs>=0 && r.complexityWindowFactor>=0 && r.overchargePerHit>=0 && r.maxExtraGroups>=1 && r.maxQuality>=1 && r.good>=r.perfect && r.perfect>0 && r.decayAt>0 && r.polishMs>0 && r.mazeMs>0 && r.retryCap>0 && r.polishSlots>0 && r.durabilityLock>=1 && r.switchCost>=0 && r.mazeFacesStep>0 && r.facesPerLevel>0 && r.minPeriodMs>0 && r.extraHits>0 && r.minimumIntegrity>=0 && r.minimumIntegrity<=1 && r.guarantee<r.floor && r.polishGain>=0 && r.polishImproveScale>=0 && r.polishMax>0 && r.polishCost!=null && r.polishChargePerDurability>=0 && r.polishChargePerHit>=0
@@ -43,10 +68,17 @@ public final class Rules {
                 && r.runePortalOptional!=null && r.runePortalOptional.length==3 && r.runePortalLock!=null && r.runePortalLock.length==3 && r.runePortalDecoy!=null && r.runePortalDecoy.length==3
                 && r.runePortalMinSkip>=1 && r.runePortalMaxSkip>=r.runePortalMinSkip && r.runePortalMaxSkip<=24
                 && r.runeMazeBase>=5 && r.runeMazeStep>=0 && r.runeMazeBase+2*r.runeMazeStep<=19 && r.runeEyesBase>=1 && r.runeEyesStep>=0 && r.runeEyesBase+2*r.runeEyesStep<=9
+                && r.runeNumberNextOnly!=null && r.runeNumberNextOnly.length==3
+                && r.runeUndos!=null && r.runeUndos.length==3 && Arrays.stream(r.runeUndos).allMatch(n->n>=-1&&n<=9)
+                && r.runeFogRadius!=null && r.runeFogRadius.length==3 && Arrays.stream(r.runeFogRadius).allMatch(n->n>=0&&n<=4)
+                && r.runeIceCount!=null && r.runeIceCount.length==3 && Arrays.stream(r.runeIceCount).allMatch(n->n>=0&&n<=24)
+                && r.runeFreeEyeOrder!=null && r.runeFreeEyeOrder.length==3
                 && Arrays.stream(r.runes).allMatch(n->n!=null&&n.name!=null&&n.template!=null&&n.cost!=null&&n.effect!=null&&n.amount>=0&&n.level>0&&n.weight>=0&&n.weight<=1))return r;
         } catch(Exception ex){com.morrow.glorymod.GloryForge.LOGGER.warn("工艺配置读取失败",ex);}
         return defaults;
     }
+    /** 配置版本：0/缺失=旧版配置（load 时做默认值迁移）；1=docs/70 起。 */
+    public int configVersion=1;
     public float[] caps={.7f,.9f,1};
     public float guarantee=.2f, floor=.25f, masterQuality=1, expertQuality=.85f;
     /** extra 目前用烈焰棒占位，后续换成昂贵材料只改此配置；追加锤每组额外消耗 1 个并追加 extraHits 锤。 */
@@ -68,13 +100,24 @@ public final class Rules {
     public Map<String,Integer> slotLevels=new LinkedHashMap<>(Map.ofEntries(Map.entry("blade",2),Map.entry("head",2),Map.entry("axe_head",2),Map.entry("pickaxe_head",2),Map.entry("shovel_head",2),Map.entry("hoe_head",2),Map.entry("mace_head",2),Map.entry("trident_head",2),Map.entry("shear_blade",2),Map.entry("bow_limb",2),Map.entry("crossbow_body",2),Map.entry("handle",1),Map.entry("grip",1),Map.entry("guard",1),Map.entry("pommel",1)));
     public float perfect=.19f, good=.44f, goodScore=.65f, missScore=.05f, hardnessFactor=.06f;
     public int mazeRows=3, mazeMs=950, previewMs=900, polishMs=650, polishSlots=2;
-    public float wallPenalty=.08f, slowPenalty=.45f, retryCap=.9f, polishBonus=.25f, trapCost=.12f, reward=.06f;
+    public float wallPenalty=.12f, slowPenalty=.60f, retryCap=.9f, polishBonus=.25f, trapCost=.12f, reward=.06f;
     /** 一笔刻符（docs/59）：步数容差 = 标准步数 × runeSlack，超出部分才按 slowPenalty 扣品质；障格比例 = base + 难度 × step。 */
-    public float runeSlack=.15f, runeObstacleBase=.30f, runeObstacleStep=.06f;
-    /** 灵纹迷宫（docs/59 v2）：死胡同编织比例 = runeBraidBase + 难度 × runeBraidStep（0.45/0.35/0.25，越大回路越多越好走）；最短解目标长度 = [runePathMin, runePathMax] × n 步。 */
-    public float runeBraidBase=.45f, runeBraidStep=-.10f, runePathMin=2.0f, runePathMax=2.8f;
+    public float runeSlack=.05f, runeObstacleBase=.30f, runeObstacleStep=.06f;
+    /** 灵纹迷宫（docs/59 v2）：死胡同编织比例 = runeBraidBase + 难度 × runeBraidStep（0.15/0.10/0.05，越大回路越多越好走；docs/70 起调低以增加死胡同）；最短解目标长度 = [runePathMin, runePathMax] × n 步。 */
+    public float runeBraidBase=.15f, runeBraidStep=-.05f, runePathMin=2.0f, runePathMax=2.8f;
     /** 灵纹迷宫棋盘尺寸与符眼数（docs/69 起可调）：n = runeMazeBase + 难度 × runeMazeStep（默认 9/11/13），符眼 = runeEyesBase + 难度 × runeEyesStep（默认 3/4/5）。 */
     public int runeMazeBase=9, runeMazeStep=2, runeEyesBase=3, runeEyesStep=1;
+    /** 灵纹迷宫加难小巧思（docs/70），均按难度 [普通,困难,极限]：
+     *  - runeNumberNextOnly：符眼只给「下一个」标数字/高亮，其余未点亮符眼只画暗色小点（客户端表现）；
+     *  - runeUndos：每局免费回刀次数（-1=不限），踩回上一步与 Z 键共用次数；用尽后仍可回刀，但每次记一次刻歪；
+     *  - runeFogRadius：迷雾视野半径（0=全图可见，默认关闭：迷雾探索会大幅超出 par 步数而压低品质，作为自选硬核项），只显示已刻路径周围该半径内的格；
+     *  - runeIceCount：冰面滑行格数量，进入后沿方向滑到不能再滑（只摆在见证路径之外）；
+     *  - runeFreeEyeOrder：符眼顺序不限，点全所有符眼才放行出口（极限默认开启）。 */
+    public boolean[] runeNumberNextOnly={true,true,true};
+    public int[] runeUndos={3,2,1};
+    public int[] runeFogRadius={0,0,0};
+    public int[] runeIceCount={0,1,2};
+    public boolean[] runeFreeEyeOrder={false,false,true};
     /** 灵纹迷宫传送阵（docs/67）：按难度 [普通,困难,极限]
      *  - runePortalPairs：传送阵对数（普通 1 / 困难 1 / 极限 2）；
      *  - runePortalOptional：该难度传送阵放在见证路径之外作「可选捷径」，par 仍按不传送计（普通）；

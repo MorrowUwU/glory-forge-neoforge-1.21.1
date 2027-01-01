@@ -79,6 +79,10 @@ public final class CraftScreen extends Screen {
     private static final int PORTAL_DIM=0xFF3A474D;
     private static final int PORTAL_INK=0xFF14242C;
     private static final int PORTAL_FX=0xFF8FE3FF;
+    /** 灵纹迷宫冰面格（docs/70）：未刻/已滑过。 */
+    private static final int ICE_FLOOR=0xFF2B4A5E;
+    private static final int ICE_USED=0xFF3F6A82;
+    private static final int ICE_EDGE=0xFF8FD0F0;
     /** 打磨九宫格 9 步对应的离散工序（docs/54-A2：粗磨→琢孔→拉线→整平→抛光）。 */
     private static final String[] POLISH_STEPS={"粗磨","粗磨","琢孔","琢孔","拉线","拉线","整平","整平","抛光"};
 
@@ -1440,6 +1444,26 @@ public final class CraftScreen extends Screen {
         g.disableScissor();
     }
 
+    /** 按难度读取 Rules 里的灵纹迷宫 [普通,困难,极限] 配置数组（越界/空安全）。 */
+    private static boolean flag(boolean[] a,int i){return a!=null&&i>=0&&i<a.length&&a[i];}
+    private static int at(int[] a,int i){return at(a,i,0);}
+    private static int at(int[] a,int i,int def){return a!=null&&i>=0&&i<a.length?a[i]:def;}
+    /** 迷雾视野（docs/70）：已刻路径上任意格曼哈顿距离 ≤ radius 的格子可见；未探索区不绘制。 */
+    private static boolean[] runeVisible(Trial t,int radius,int n){
+        boolean[] vis=new boolean[n*n];
+        int[] tr=t.trail==null?new int[0]:t.trail;
+        int len=Math.min(t.trailLen,tr.length);
+        for(int i=0;i<len;i++){
+            int c=tr[i]; if(c<0||c>=n*n)continue;
+            int cx=c%n, cy=c/n;
+            for(int dy=-radius;dy<=radius;dy++)for(int dx=-radius;dx<=radius;dx++){
+                if(Math.abs(dx)+Math.abs(dy)>radius)continue;
+                int nx=cx+dx, ny=cy+dy;
+                if(nx>=0&&ny>=0&&nx<n&&ny<n)vis[ny*n+nx]=true;
+            }
+        }
+        return vis;
+    }
     private static float pulse(){
         return PartMeshRenderer.defaultPulse(System.currentTimeMillis());
     }
@@ -1526,11 +1550,15 @@ public final class CraftScreen extends Screen {
                 button(g,60,136,180,"锤击  /  空格",()->play(0));center(g,164,"绿色完美 · 铜色良好 · 深红失误",DIM);
             }
             case "rune" -> {
-                // 灵纹迷宫（docs/59 v2）：墙位掩码迷宫（走廊格 + 墙线），入口在左、出口在右；按 1→N 顺序过符眼再到出口。
+                // 灵纹迷宫（docs/59 v2 + docs/67 传送阵 + docs/70 迷雾/冰面/回刀次数/符眼数字）：墙位掩码迷宫，入口在左、出口在右。
                 int n=Math.max(1,t.cols);
+                int dd=Math.max(0,Math.min(2,t.difficulty));
                 int cs=Math.min(24,216/n), size=n*cs;
                 int left=x+16+(244-size)/2, top=y+36;
                 int floorCol=0xFF2C2117, wallCol=0xFFB0803C, trailLine=0xFFE7C07A;
+                int fog=Math.max(0,Math.min(4,at(r.runeFogRadius,dd)));
+                boolean[] vis=fog>0?runeVisible(t,fog,n):null;
+                int iceCount=at(r.runeIceCount,dd,0);
                 g.fill(left-5,top-5,left+size+5,top+size+5,0xFF0F0A06);
                 g.fill(left-3,top-3,left+size+3,top+size+3,FRAME);
                 g.fill(left,top,left+size,top+size,floorCol);
@@ -1538,11 +1566,18 @@ public final class CraftScreen extends Screen {
                 int trailLen=Math.min(t.trailLen,trail.length);
                 boolean[] used=new boolean[t.grid.length];
                 for(int i=0;i<trailLen;i++)used[trail[i]]=true;
-                // 已刻路径：走廊格提亮 + 中心连线
-                for(int i=0;i<t.grid.length;i++)if(used[i]){
+                // 迷雾（docs/70）：只显示已刻路径周围 fog 格内的地板/冰面；未探索区保持暗底
+                for(int i=0;i<t.grid.length;i++){
+                    if(vis!=null && !vis[i])continue;
                     int a=left+i%n*cs, b=top+i/n*cs;
-                    g.fill(a+1,b+1,a+cs-1,b+cs-1,CELL);
+                    if(t.grid[i]==Trial.ICE){
+                        g.fill(a+2,b+2,a+cs-2,b+cs-2,used[i]?ICE_USED:ICE_FLOOR);
+                        g.fill(a+4,b+4,a+cs-4,b+5,ICE_EDGE);g.fill(a+4,b+cs-5,a+cs-4,b+cs-4,ICE_EDGE);
+                    } else if(used[i]){
+                        g.fill(a+1,b+1,a+cs-1,b+cs-1,CELL);
+                    }
                 }
+                // 已刻路径中心连线
                 int lt=Math.max(3,cs/5);
                 for(int i=1;i<trailLen;i++){
                     int a=trail[i-1], b=trail[i];
@@ -1552,13 +1587,14 @@ public final class CraftScreen extends Screen {
                 }
                 // 传送阵（docs/67）：A/B/C/D 方块；激活=亮青底+深色字母，已用/单向出口端=暗灰，锁定未激活=暗底细框
                 int portalCount=t.portalCount();
-                boolean portalsLocked=t.portalLock && t.next<t.rows;
+                boolean portalsLocked=t.portalLock && !t.eyesDone();
                 for(int pair=0;pair<portalCount;pair++){
                     int pa=t.portals[pair*2], pb=t.portals[pair*2+1];
                     boolean oneWay=t.portalOneWay!=null && pair<t.portalOneWay.length && t.portalOneWay[pair];
                     for(int end=0;end<2;end++){
                         int cell=end==0?pa:pb;
                         if(cell<0||cell>=t.grid.length)continue;
+                        if(vis!=null && !vis[cell])continue;
                         int gx=left+cell%n*cs, gy=top+cell/n*cs;
                         boolean inert=oneWay&&end==1;
                         boolean usedHere=used[cell]||(!oneWay&&used[end==0?pb:pa]);
@@ -1579,8 +1615,9 @@ public final class CraftScreen extends Screen {
                         }
                     }
                 }
-                // 墙线（每格四面，按位掩码画；相邻格共用墙会叠画一次，同色无碍）
+                // 墙线（每格四面，按位掩码画；同色叠画无碍）
                 if(t.walls!=null)for(int i=0;i<t.grid.length && i<t.walls.length;i++){
+                    if(vis!=null && !vis[i])continue;
                     int w=t.walls[i]; if(w==0)continue;
                     int a=left+i%n*cs, b=top+i/n*cs;
                     if((w&1)!=0)g.fill(a-1,b-1,a+cs+1,b+1,wallCol);
@@ -1589,21 +1626,31 @@ public final class CraftScreen extends Screen {
                     if((w&8)!=0)g.fill(a-1,b-1,a+1,b+cs+1,wallCol);
                 }
                 // 起点 / 出口 / 符眼 / 当前位置
+                boolean numberNextOnly=flag(r.runeNumberNextOnly,dd);
                 for(int i=0;i<t.grid.length;i++){
+                    if(vis!=null && !vis[i])continue;
                     int k=t.grid[i];
                     int a=left+i%n*cs, b=top+i/n*cs, cx=a+cs/2, cy=b+cs/2;
                     if(k==2){g.fill(cx-3,cy-3,cx+3,cy+3,GOLD);}
                     else if(k==3){
                         g.fill(cx-6,cy-6,cx+6,cy+6,GOLD);g.fill(cx-4,cy-4,cx+4,cy+4,floorCol);g.fill(cx-2,cy-2,cx+2,cy+2,GOLD);
-                    } else if(k>=4){
-                        int idx=k-4;boolean lit=idx<t.next,nextOne=idx==t.next;
+                    } else if(k>=4 && k<Trial.ICE){
+                        int idx=k-4;
+                        boolean lit=t.eyeLit(idx), nextOne=t.eyeNext(idx);
                         int md=Math.min(cs-4,15), h=md/2;
-                        g.fill(cx-h,cy-h,cx+h+1,cy+h+1,lit?OK:nextOne?GOLD:BTN_LINE);
-                        if(nextOne){
-                            g.fill(cx-h-1,cy-h-1,cx+h+2,cy-h,WHITE);g.fill(cx-h-1,cy+h+1,cx+h+2,cy+h+2,WHITE);
-                            g.fill(cx-h-1,cy-h-1,cx-h,cy+h+2,WHITE);g.fill(cx+h+1,cy-h-1,cx+h+2,cy+h+2,WHITE);
+                        if(numberNextOnly && !t.freeEyeOrder && !lit && !nextOne){
+                            // 只标下一个符眼（docs/70）：未轮到的符眼只画暗色小菱形，不给编号/高亮，需自行探索
+                            int s=Math.max(2,md/4);
+                            g.fill(cx-s,cy-1,cx+s+1,cy+2,BTN_LINE);
+                            g.fill(cx-1,cy-s,cx+2,cy+s+1,BTN_LINE);
+                        } else {
+                            g.fill(cx-h,cy-h,cx+h+1,cy+h+1,lit?OK:nextOne?GOLD:BTN_LINE);
+                            if(nextOne){
+                                g.fill(cx-h-1,cy-h-1,cx+h+2,cy-h,WHITE);g.fill(cx-h-1,cy+h+1,cx+h+2,cy+h+2,WHITE);
+                                g.fill(cx-h-1,cy-h-1,cx-h,cy+h+2,WHITE);g.fill(cx+h+1,cy-h-1,cx+h+2,cy+h+2,WHITE);
+                            }
+                            runeDigit(g,idx+1,cx,cy,md>=11?2:1,PANEL);
                         }
-                        runeDigit(g,idx+1,cx,cy,md>=11?2:1,PANEL);
                     }
                     if(i==t.position){
                         g.fill(a,b,a+cs-1,b+2,WHITE);g.fill(a,b+cs-3,a+cs-1,b+cs-1,WHITE);
@@ -1631,25 +1678,35 @@ public final class CraftScreen extends Screen {
                         g.fill(bx-rad,by-rad,bx-rad+1,by+rad,pac);g.fill(bx+rad-1,by-rad,bx+rad,by+rad,pac);
                     }
                 }
-                // 右侧信息栏
+                // 右侧信息栏（docs/70：随规则动态排布，避免行叠在一起）
                 int rx=x+262;
                 text(g,rx,34,"灵纹迷宫",GOLD);
                 text(g,rx,52,"方向键 / WASD 移动",WHITE);
-                text(g,rx,66,"按 1→"+t.rows+" 顺序经过符眼，",WHITE);
-                text(g,rx,78,"点全符眼后再走到出口",WHITE);
-                text(g,rx,102,"符眼  "+t.next+" / "+t.rows,t.next>=t.rows?OK:GOLD);
-                text(g,rx,118,"步数  "+t.steps+" / 标准 "+t.par,WHITE);
-                text(g,rx,134,"刻歪  "+t.errors,t.errors==0?WHITE:GOLD);
-                int py=154;
+                int py=66;
+                if(t.freeEyeOrder){
+                    text(g,rx,py,"点亮全部符眼（顺序不限），",WHITE);py+=12;
+                    text(g,rx,py,"点全后再走到出口",WHITE);py+=16;
+                }else{
+                    text(g,rx,py,"按 1→"+t.rows+" 顺序经过符眼，",WHITE);py+=12;
+                    text(g,rx,py,"点全符眼后再走到出口",WHITE);py+=16;
+                }
+                text(g,rx,py,"符眼  "+t.next+" / "+t.rows,t.eyesDone()?OK:GOLD);py+=14;
+                text(g,rx,py,"步数  "+t.steps+" / 标准 "+t.par,WHITE);py+=14;
+                text(g,rx,py,"刻歪  "+t.errors,t.errors==0?WHITE:GOLD);py+=14;
+                int undoLeft=t.undosLeft(r);
+                text(g,rx,py,undoLeft<0?"回刀  不限":(undoLeft>0?"回刀  剩 "+undoLeft+" 次":"回刀  0（再回记歪）"),undoLeft>0?WHITE:(undoLeft==0?DANGER:DIM));py+=14;
                 if(portalCount>0){
                     text(g,rx,py,"传送 A↔B · 踩上即传 1 步",GOLD);py+=12;
                     if(portalCount>1){text(g,rx,py,"C→D 单向诱饵（只去不回）",GOLD);py+=12;}
-                    if(t.portalLock){text(g,rx,py,t.next>=t.rows?"符眼已亮 · 传送阵激活":"符眼全亮后传送阵才激活",t.next>=t.rows?OK:ACCENT);py+=12;}
+                    if(t.portalLock){text(g,rx,py,t.eyesDone()?"符眼已亮 · 传送阵激活":"符眼全亮后传送阵才激活",t.eyesDone()?OK:ACCENT);py+=12;}
                 }
-                text(g,rx,py,"回刀：踩上一步 / Z 撤回传送",DIM);py+=12;
+                String extra="";
+                if(iceCount>0)extra+="冰面会滑行 ";
+                if(fog>0)extra+="迷雾 "+fog+" 格";
+                if(!extra.isEmpty()){text(g,rx,py,extra.trim(),ACCENT);py+=12;}
                 text(g,rx,py,"亮线是已刻路径，旧痕不可再走",DIM);py+=12;
-                text(g,rx,py,"撞墙 / 乱序 / 提前出口 = 刻歪",DIM);
-                if(!t.feedback.isEmpty())text(g,rx,238,font.plainSubstrByWidth("· "+t.feedback,188),ACCENT);
+                text(g,rx,py,t.freeEyeOrder?"撞墙 / 提前出口 / 旧痕 = 刻歪":"撞墙 / 乱序 / 提前出口 = 刻歪",DIM);
+                if(!t.feedback.isEmpty())text(g,rx,240,font.plainSubstrByWidth("· "+t.feedback,188),ACCENT);
                 button(g,16,276,208,"放弃并重选",this::reset);button(g,236,276,208,"保存并返回",this::onClose);
                 return;
             }
