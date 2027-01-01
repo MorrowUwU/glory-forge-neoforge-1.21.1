@@ -28,7 +28,7 @@ public final class MeshOps {
         Map<String, PartMeshData.MeshGroup> groups = new LinkedHashMap<>(m.groups());
         groups.putIfAbsent("body", PartMeshData.MeshGroup.DEFAULT);
         return Optional.of(new PartMeshData(cube.vertices(), cube.faces(), groups, m.binding(),
-                cube.uvSets(), cube.activeUvSet()));
+                cube.uvSets(), cube.activeUvSet(), m.textures()));
     }
 
     /** 整体缩放现有顶点（保留拉伸/多面体拓扑），系数 0.05..8。 */
@@ -41,6 +41,57 @@ public final class MeshOps {
             float[] nv = new float[]{v[0] * sx, v[1] * sy, v[2] * sz};
             for (float f : nv) {
                 if (!finite(f) || Math.abs(f) > PartMeshData.MAX_COORD) {
+                    return Optional.empty();
+                }
+            }
+            verts.add(nv);
+        }
+        return Optional.of(m.withVertices(verts));
+    }
+
+    /**
+     * 同拓扑改形（docs/60 M3）：以包围盒中心为基准按轴缩放 (sx,sy,sz)，再沿包围盒最长轴做线性锥度
+     * （该轴起端系数 1.0、末端 1+taper，作用于垂直于该轴的两个方向）。顶点数与面索引保持不变，
+     * 因此按面索引+面内 uv 定位的铭文/宝石自然跟随，不会错位。
+     */
+    public static Optional<PartMeshData> reshape(PartMeshData m, float sx, float sy, float sz, float taper) {
+        if (m == null || m.vertices().isEmpty()) {
+            return Optional.empty();
+        }
+        if (!finite(sx) || !finite(sy) || !finite(sz) || !finite(taper) || sx <= 0f || sy <= 0f || sz <= 0f) {
+            return Optional.empty();
+        }
+        if (Math.abs(taper) > 0.95f) {
+            return Optional.empty();
+        }
+        float[] b = m.bounds();
+        float cx = (b[0] + b[3]) / 2f, cy = (b[1] + b[4]) / 2f, cz = (b[2] + b[5]) / 2f;
+        float ex = b[3] - b[0], ey = b[4] - b[1], ez = b[5] - b[2];
+        int axis = (ey >= ex && ey >= ez) ? 1 : (ex >= ez ? 0 : 2);
+        float lo = b[axis];
+        float len = Math.max(1e-6f, b[axis + 3] - lo);
+        List<float[]> verts = new ArrayList<>(m.vertices().size());
+        for (float[] v : m.vertices()) {
+            float x = cx + (v[0] - cx) * sx;
+            float y = cy + (v[1] - cy) * sy;
+            float z = cz + (v[2] - cz) * sz;
+            if (taper != 0f) {
+                float tt = Math.max(0f, Math.min(1f, ((axis == 0 ? v[0] : axis == 1 ? v[1] : v[2]) - lo) / len));
+                float f = 1f + taper * tt;
+                if (axis == 0) {
+                    y = cy + (y - cy) * f;
+                    z = cz + (z - cz) * f;
+                } else if (axis == 1) {
+                    x = cx + (x - cx) * f;
+                    z = cz + (z - cz) * f;
+                } else {
+                    x = cx + (x - cx) * f;
+                    y = cy + (y - cy) * f;
+                }
+            }
+            float[] nv = new float[]{PartMeshData.round4(x), PartMeshData.round4(y), PartMeshData.round4(z)};
+            for (float fv : nv) {
+                if (!finite(fv) || Math.abs(fv) > PartMeshData.MAX_COORD) {
                     return Optional.empty();
                 }
             }
@@ -190,9 +241,9 @@ public final class MeshOps {
                     next.add(newIdx);
                 }
             }
-            faces.add(new PartMeshData.MeshFace(next, f.group(), f.uvFace()));
+            faces.add(new PartMeshData.MeshFace(next, f.group(), f.uvFace(), f.cornerUvs()));
         }
-        PartMeshData out = new PartMeshData(verts, faces, m.groups(), m.binding(), m.uvSets(), m.activeUvSet());
+        PartMeshData out = new PartMeshData(verts, faces, m.groups(), m.binding(), m.uvSets(), m.activeUvSet(), m.textures());
         return Optional.of(MeshJson.normalizeActiveUv(out));
     }
 
@@ -274,7 +325,7 @@ public final class MeshOps {
         }
         // 顶盖放在原位置（这样 normalizeActiveUv 会保留原面的 UV rect/rot）
         int insertAt = faceIndex;
-        faces.add(insertAt, new PartMeshData.MeshFace(capIndices, target.group(), target.uvFace()));
+        faces.add(insertAt, new PartMeshData.MeshFace(capIndices, target.group(), target.uvFace(), null));
 
         int k = target.indices().size();
         float[] faceCenter = centroid(m.vertices(), target.indices());
@@ -341,9 +392,9 @@ public final class MeshOps {
             for (int vi : f.indices()) {
                 idx.add(remap[vi]);
             }
-            remapped.add(new PartMeshData.MeshFace(idx, f.group(), f.uvFace()));
+            remapped.add(new PartMeshData.MeshFace(idx, f.group(), f.uvFace(), f.cornerUvs()));
         }
-        PartMeshData next = new PartMeshData(newVerts, remapped, m.groups(), m.binding(), m.uvSets(), m.activeUvSet());
+        PartMeshData next = new PartMeshData(newVerts, remapped, m.groups(), m.binding(), m.uvSets(), m.activeUvSet(), m.textures());
         return Optional.of(MeshJson.normalizeActiveUv(next));
     }
 
@@ -364,7 +415,7 @@ public final class MeshOps {
         faces.add(new PartMeshData.MeshFace(vertexIndices, group, Integer.MAX_VALUE));
         Map<String, PartMeshData.MeshGroup> groups = new LinkedHashMap<>(m.groups());
         groups.putIfAbsent(group, PartMeshData.MeshGroup.DEFAULT);
-        PartMeshData next = new PartMeshData(m.vertices(), faces, groups, m.binding(), m.uvSets(), m.activeUvSet());
+        PartMeshData next = new PartMeshData(m.vertices(), faces, groups, m.binding(), m.uvSets(), m.activeUvSet(), m.textures());
         return Optional.of(MeshJson.normalizeActiveUv(next));
     }
 
@@ -375,10 +426,10 @@ public final class MeshOps {
         }
         List<PartMeshData.MeshFace> faces = new ArrayList<>(m.faces());
         PartMeshData.MeshFace old = faces.get(faceIndex);
-        faces.set(faceIndex, new PartMeshData.MeshFace(old.indices(), group, old.uvFace()));
+        faces.set(faceIndex, new PartMeshData.MeshFace(old.indices(), group, old.uvFace(), old.cornerUvs()));
         Map<String, PartMeshData.MeshGroup> groups = new LinkedHashMap<>(m.groups());
         groups.putIfAbsent(group, PartMeshData.MeshGroup.DEFAULT);
-        return Optional.of(new PartMeshData(m.vertices(), faces, groups, m.binding(), m.uvSets(), m.activeUvSet()));
+        return Optional.of(new PartMeshData(m.vertices(), faces, groups, m.binding(), m.uvSets(), m.activeUvSet(), m.textures()));
     }
 
     /** 只改 UV 块：设置第 faceIndex 个面的 UV 矩形与旋转；返回的网格 vertices 与 faces 与入参完全相同实例。 */
@@ -397,13 +448,13 @@ public final class MeshOps {
         Map<String, PartMeshData.UvSet> sets = new LinkedHashMap<>(m.uvSets());
         sets.put(dataActiveKey(m), new PartMeshData.UvSet(m.activeUv().atlas(), uvFaces));
         // faces 列表不重建（保持同一 List 实例引用，单测可直接 assertSame）
-        return Optional.of(new PartMeshData(m.vertices(), m.faces(), m.groups(), m.binding(), sets, m.activeUvSet()));
+        return Optional.of(new PartMeshData(m.vertices(), m.faces(), m.groups(), m.binding(), sets, m.activeUvSet(), m.textures()));
     }
 
     public static PartMeshData setUvAtlas(PartMeshData m, String atlas) {
         Map<String, PartMeshData.UvSet> sets = new LinkedHashMap<>(m.uvSets());
         sets.put(dataActiveKey(m), new PartMeshData.UvSet(atlas == null ? "" : atlas.trim(), m.activeUv().faces()));
-        return new PartMeshData(m.vertices(), m.faces(), m.groups(), m.binding(), sets, m.activeUvSet());
+        return new PartMeshData(m.vertices(), m.faces(), m.groups(), m.binding(), sets, m.activeUvSet(), m.textures());
     }
 
     /** 网格法线（Newell 算法，支持 3~8 边形与凹凸面），失败返回 null。 */

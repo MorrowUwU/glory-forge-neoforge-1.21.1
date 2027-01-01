@@ -16,9 +16,50 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 
 /** 纸本只携带设计副本。没有消耗、赠送或缓存任何制作材料。 */
-final class PaperPlans {
+public final class PaperPlans {
     private static final String KEY = "GloryPlan";
-    private static final int LIMIT = 500_000;
+    public static final int LIMIT = 900_000;
+
+    private PaperPlans() {
+    }
+
+    /** 把蓝图序列化为纸本物品（含手锚点/握姿）；超过体积上限或校验失败返回 null。 */
+    public static ItemStack createPlanItem(Blueprint bp, String handAnchor, TransformData handPose) {
+        if (bp == null) {
+            return null;
+        }
+        byte[] data = encode(bp);
+        if (data == null || data.length > LIMIT || decode(data) == null) {
+            return null;
+        }
+        ItemStack out = new ItemStack(ModItems.WEAPON_BLUEPRINT.get());
+        CompoundTag tag = new CompoundTag();
+        tag.putByteArray(KEY, data);
+        if (handAnchor != null && !handAnchor.isEmpty()) {
+            tag.putString("HandAnchor", handAnchor);
+        }
+        TransformData safePose = handPose == null ? TransformData.IDENTITY : handPose;
+        TransformData.CODEC.encodeStart(NbtOps.INSTANCE, safePose).result()
+                .ifPresent(pose -> tag.put("HandPose", pose));
+        out.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        out.set(DataComponents.CUSTOM_NAME,
+                Component.translatable("bench.glory_forge.named", bp.manifest().name()));
+        return out;
+    }
+
+    /** 编码蓝图 JSON 字节（UTF-8）；失败返回 null。 */
+    public static byte[] encode(Blueprint bp) {
+        try {
+            return BlueprintIO.toJsonString(bp).getBytes(StandardCharsets.UTF_8);
+        } catch (BlueprintException e) {
+            return null;
+        }
+    }
+
+    /** 解码并校验纸本携带的蓝图 JSON（含部件数/武器类型/魔法预算修正）。 */
+    public static Blueprint decodePlan(byte[] raw) {
+        return decode(raw);
+    }
 
     static void print(ServerPlayer player, WeaponWorkbenchBlockEntity be, ItemStack paper) {
         if (!BlueprintService.canEdit(be)) { fail(player, be, "busy"); return; }
@@ -32,26 +73,16 @@ final class PaperPlans {
             draft = BlueprintEdits.withAuthor(draft, player.getGameProfile().getName()).orElse(draft);
         }
         if (draft == null || draft.parts().isEmpty()) { fail(player, be, "empty"); return; }
-        try {
-            byte[] data = BlueprintIO.toJsonString(draft).getBytes(StandardCharsets.UTF_8);
-            if (data.length > LIMIT) { fail(player, be, "large"); return; }
-            if (decode(data) == null) { fail(player, be, "invalid"); return; }
-            ItemStack out = new ItemStack(ModItems.WEAPON_BLUEPRINT.get());
-            CompoundTag tag = new CompoundTag();
-            tag.putByteArray(KEY, data);
-            if (!session.handAnchorPartId().isEmpty()) tag.putString("HandAnchor", session.handAnchorPartId());
-            TransformData.CODEC.encodeStart(NbtOps.INSTANCE, session.handPoseOffset()).result()
-                    .ifPresent(pose -> tag.put("HandPose", pose));
-            out.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
-            out.set(DataComponents.CUSTOM_NAME, Component.translatable("bench.glory_forge.named", draft.manifest().name()));
-            if (session.blueprint().isEmpty()) be.setSession(session.withBlueprint(draft, BlueprintEdits.freshPartStatesForImport(draft)));
-            if (!player.isCreative()) paper.shrink(1);
-            if (!player.getInventory().add(out)) player.drop(out, false);
-            BenchEffects.signal(be, BenchEffects.DONE);
-            player.displayClientMessage(Component.translatable("bench.glory_forge.printed"), true);
-        } catch (BlueprintException e) {
-            fail(player, be, "invalid");
-        }
+        byte[] data = encode(draft);
+        if (data == null) { fail(player, be, "invalid"); return; }
+        if (data.length > LIMIT) { fail(player, be, "large"); return; }
+        ItemStack out = createPlanItem(draft, session.handAnchorPartId(), session.handPoseOffset());
+        if (out == null) { fail(player, be, "invalid"); return; }
+        if (session.blueprint().isEmpty()) be.setSession(session.withBlueprint(draft, BlueprintEdits.freshPartStatesForImport(draft)));
+        if (!player.isCreative()) paper.shrink(1);
+        if (!player.getInventory().add(out)) player.drop(out, false);
+        BenchEffects.signal(be, BenchEffects.DONE);
+        player.displayClientMessage(Component.translatable("bench.glory_forge.printed"), true);
     }
 
     static void load(ServerPlayer player, WeaponWorkbenchBlockEntity be, ItemStack plan) {

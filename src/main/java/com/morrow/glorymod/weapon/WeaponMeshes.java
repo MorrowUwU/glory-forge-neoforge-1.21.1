@@ -55,7 +55,7 @@ public record WeaponMeshes(
             TransformData.CODEC.optionalFieldOf("handPoseOffset", TransformData.IDENTITY).forGetter(WeaponMeshes::handPoseOffset)
     ).apply(instance, WeaponMeshes::new));
 
-    public static final int MAX_EMBED_BYTES = 256 * 1024;
+    public static final int MAX_EMBED_BYTES = 512 * 1024;
 
     /**
      * 从蓝图与当前部件提取内嵌渲染数据；若没有任何 mesh 或序列化后超过 {@link #MAX_EMBED_BYTES} 返回 null（不挂载组件）。

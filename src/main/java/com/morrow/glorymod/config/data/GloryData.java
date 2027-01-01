@@ -12,8 +12,36 @@ public final class GloryData {
     private static volatile Map<ResourceLocation, MaterialDef> materials = Map.of();
     private static volatile Map<ResourceLocation, WeaponTypeDef> weaponTypes = Map.of();
     private static volatile Map<ResourceLocation, PartTemplateDef> partTemplates = Map.of();
+    /** 内置武器样本（glory/samples/&lt;id&gt;.json 原文，蓝图内嵌 JSON 格式）；用于战利品/创造页/命令生成预设武器。 */
+    private static volatile Map<ResourceLocation, String> samples = Map.of();
+    /** 剑胚定义（glory/weapon_bases/&lt;id&gt;.json，docs/60 M2）。 */
+    private static volatile Map<ResourceLocation, WeaponBaseDef> weaponBases = Map.of();
 
     private GloryData() {
+    }
+
+    public static Map<ResourceLocation, WeaponBaseDef> weaponBases() {
+        return weaponBases;
+    }
+
+    public static WeaponBaseDef weaponBase(ResourceLocation id) {
+        return weaponBases.get(id);
+    }
+
+    public static void setWeaponBases(Map<ResourceLocation, WeaponBaseDef> map) {
+        weaponBases = map == null ? Map.of() : map;
+    }
+
+    public static Map<ResourceLocation, String> samples() {
+        return samples;
+    }
+
+    public static String sample(ResourceLocation id) {
+        return samples.get(id);
+    }
+
+    public static void setSamples(Map<ResourceLocation, String> map) {
+        samples = map == null ? Map.of() : map;
     }
 
     public static Map<ResourceLocation, MaterialDef> materials() {

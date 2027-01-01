@@ -51,6 +51,7 @@ import com.morrow.glorymod.config.data.GloryData;
 import com.morrow.glorymod.config.data.MaterialDef;
 import com.morrow.glorymod.config.data.PartTemplateDef;
 import com.morrow.glorymod.geometry.MeshOps;
+import com.morrow.glorymod.geometry.ObjImporter;
 import com.morrow.glorymod.geometry.PartMeshData;
 import com.morrow.glorymod.geometry.MeshJson;
 import com.morrow.glorymod.geometry.PartShape;
@@ -155,6 +156,32 @@ public final class ClientWorkbenchUI {
      * 预览对指定部件应用一次修改后的武器属性变化（客户端本地估算，供换材/镶嵌前的「效果变化」使用）。
      * 只比较 AttributeResolver 结算出的材料/模板/打磨/宝石属性（不含攻击距离等模型派生项）。
      */
+    /**
+     * 预览改形（docs/60 M3）后当前形态的面板攻击距离：仅把指定部件的网格替换为改形后的网格，
+     * 其余部件沿用精修场景已解析的网格；不可用时返回 NaN。
+     */
+    static double previewReachAfterMesh(String partId, PartMeshData replacementMesh) {
+        try {
+            ItemStack stack = craftStack();
+            if (!(stack.getItem() instanceof ModularWeaponItem) || active == null) return Double.NaN;
+            AssemblyProgress prog = stack.get(ModDataComponents.ASSEMBLY_PROGRESS.get());
+            if (prog == null || partId == null) return Double.NaN;
+            List<PartState> parts = prog.parts();
+            java.util.Map<String, TransformData> tf = new java.util.LinkedHashMap<>();
+            for (PartState p : parts) tf.put(p.partId(), p.transform());
+            var wm = stack.get(ModDataComponents.WEAPON_MESHES.get());
+            String anchor = wm == null ? "" : wm.handAnchorPartId();
+            double modelReach = com.morrow.glorymod.weapon.WeaponReach.computeReach(parts, tf, anchor, p -> {
+                if (p.partId().equals(partId)) return replacementMesh;
+                PartSceneObject o = active.objects.get(p.partId());
+                return o != null ? o.meshData() : null;
+            });
+            return com.morrow.glorymod.weapon.WeaponReach.effectiveReach(modelReach);
+        } catch (Throwable t) {
+            return Double.NaN;
+        }
+    }
+
     static List<AttrDiff> previewWeaponDiff(String partId, java.util.function.UnaryOperator<PartState> change) {
         try {
             ItemStack stack = craftStack();
@@ -180,8 +207,10 @@ public final class ClientWorkbenchUI {
             if (!found) {
                 return List.of();
             }
-            var r1 = com.morrow.glorymod.material.AttributeResolver.resolve(before, stats.weaponType(), stats.quality());
-            var r2 = com.morrow.glorymod.material.AttributeResolver.resolve(after, stats.weaponType(), stats.quality());
+            double eff = com.morrow.glorymod.blueprint.WeaponBaseRules.efficiencyOf(
+                    stack.get(ModDataComponents.WEAPON_BASE.get()));
+            var r1 = com.morrow.glorymod.material.AttributeResolver.resolve(before, stats.weaponType(), stats.quality(), eff);
+            var r2 = com.morrow.glorymod.material.AttributeResolver.resolve(after, stats.weaponType(), stats.quality(), eff);
             if (!r1.ok() || !r2.ok()) {
                 return List.of();
             }
@@ -565,6 +594,7 @@ public final class ClientWorkbenchUI {
 
         // 顶栏
         private Label bpTitleLabel;
+        private Label bpBaseLabel;
         private Label hashLabel;
         private TypeBarDropdown weaponTypeBar;
         private boolean syncingWeaponSelector;
@@ -611,6 +641,8 @@ public final class ClientWorkbenchUI {
         private TextField scaleXField, scaleYField, scaleZField;
         private TextField vertexIndexField, vxField, vyField, vzField;
         private TextField extrudeDistField, meshGroupField, addFaceIndicesField, addFaceGroupField;
+        private TextField importLengthField;
+        private boolean importTintFromMaterial = true;
         private TextField edgeV0Field, edgeV1Field, edgeTField;
         private Label edgeInfoLabel;
         private int edgeCursor = 0;
@@ -648,6 +680,18 @@ public final class ClientWorkbenchUI {
         private boolean handPoseGizmoChecked, armPreviewChecked = true;
         private TextField handPxField, handPyField, handPzField, handRxField, handRyField, handRzField;
         private long lastHandPoseSentNanos;
+        // docs/60 M4：入鞘展示（挂点 + 相对姿态）
+        private InlineDropdown<String> stowedAnchorDropdown;
+        private TextField stowedPxField, stowedPyField, stowedPzField, stowedRxField, stowedRyField, stowedRzField;
+        private String stowedSyncKey = "";
+        // docs/60 M4：入鞘 3D 预览模式（按 stowed 姿态挂到抽象人体参考上）
+        private boolean stowedPreview;
+        private Button stowedPreviewCheck;
+        private PartSceneObject stowedGuideTorso, stowedGuideLegs;
+        private static final java.util.List<String> STOWED_ANCHOR_OPTIONS = java.util.List.of("none",
+                com.morrow.glorymod.blueprint.BlueprintStowed.WAIST_LEFT,
+                com.morrow.glorymod.blueprint.BlueprintStowed.WAIST_RIGHT,
+                com.morrow.glorymod.blueprint.BlueprintStowed.BACK);
 
         // 顶点 3D 直接拖动与悬浮编号
         private String activeVertexDragPart = "";
@@ -849,6 +893,7 @@ public final class ClientWorkbenchUI {
                 weaponTypeBar.setValue(WorkbenchSession.DEFAULT_WEAPON_TYPE, false);
                 bar.addChild(weaponTypeBar.bar);
                 bar.addChild(compactButton("新建", 44f, true, this::openNewBlueprintDialog));
+                bar.addChild(compactButton("拓本", 34f, this::openLithographDialog));
                 bar.addChild(compactButton("导入", 34f, this::openImportDialog));
                 bar.addChild(compactButton("导出", 34f, this::openExportDialog));
                 bar.addChild(compactButton("重命名", 44f, this::openRenameBlueprintDialog));
@@ -864,6 +909,7 @@ public final class ClientWorkbenchUI {
                 bar.addChild(compactButton("导入", 34f, this::openImportDialog));
                 bar.addChild(compactButton("蓝图文件夹", 58f, this::openBlueprintFolder));
                 bar.addChild(compactButton("检查", 34f, this::openDiagnosticsDialog));
+                bar.addChild(compactButton("剑胚", 34f, this::openBaseDialog));
                 UIElement topSpacer = new UIElement();
                 topSpacer.layout(l -> l.flexGrow(1f).flexShrink(1f).minWidth(0f));
                 bar.addChild(topSpacer);
@@ -910,6 +956,17 @@ public final class ClientWorkbenchUI {
                 l.flexShrink(0f);
             });
             left.addChild(bpTitleLabel);
+            // docs/60 M2：当前蓝图使用的剑胚（无剑胚时隐藏）
+            bpBaseLabel = fixedLabel("", 12f, COL_ACCENT);
+            bpBaseLabel.textStyle(t -> t.fontSize(8.5f));
+            bpBaseLabel.layout(l -> {
+                l.widthPercent(100f);
+                l.height(14f);
+                l.minWidth(0f);
+                l.flexShrink(0f);
+            });
+            bpBaseLabel.setDisplay(false);
+            left.addChild(bpBaseLabel);
             Label leftTitle = fixedLabel("部件", 13f, COL_ACCENT);
             leftTitle.textStyle(t -> t.fontSize(9f));
             left.addChild(leftTitle);
@@ -1471,6 +1528,7 @@ public final class ClientWorkbenchUI {
                     com.morrow.glorymod.config.data.GloryData.weaponType(wtId);
             List<String> slots = new ArrayList<>();
             if (wtd != null) slots.addAll(wtd.effectiveSlots());
+            if (!slots.contains("sheath")) slots.add("sheath");
             if (slots.isEmpty()) slots.addAll(List.of("blade", "grip"));
             List<String> core = coreSlotListForCurrent();
             PartState sel = selectedPart();
@@ -1610,6 +1668,18 @@ public final class ClientWorkbenchUI {
             selFaceLabel = fixedLabel("未选中面", 13f, COL_DIM);
             status.addChildren(meshInfoLabel, selFaceLabel);
             box.addChild(status);
+
+            // docs/60 M6：外部导入（OBJ + 同名 PNG → 替换选中部件网格；贴图随蓝图/成品内嵌）
+            box.addChild(sectionTitle("外部导入"));
+            UIElement impRow = row(22f, 4f);
+            importLengthField = floatField(0.6f, 46f);
+            flexibleWidth(importLengthField, 46f);
+            impRow.addChildren(
+                    fixedLabel("长度", 15f, COL_DIM).layout(l -> l.width(26f).flexShrink(0f)),
+                    importLengthField,
+                    compactButton("导入模型", 70f, this::openImportModelDialog));
+            box.addChild(impRow);
+            box.addChild(wrapLabel("把 Blender 等导出的 .obj（同名 .png 自动作为贴图）放入游戏目录 glory_import/，再点「导入模型」替换当前选中部件的网格。", COL_DIM));
 
             box.addChild(sectionTitle("方块"));
             UIElement cubeRow = row(22f, 4f);
@@ -2200,6 +2270,42 @@ public final class ClientWorkbenchUI {
                     flexButton("重置姿态", 70f, this::resetHandPose));
             box.addChild(hBtnRow);
 
+            // docs/60 M4：入鞘展示（未手持且背包中有该武器时，第三人称挂腰间/背后；鞘部件在手持时隐藏）
+            box.addChild(sectionTitle("入鞘展示"));
+            box.addChild(fixedLabel("挂点（挂刀位置；玩家未手持时显示）", 13f, COL_DIM));
+            stowedAnchorDropdown = new InlineDropdown<>(STOWED_ANCHOR_OPTIONS, "none",
+                    a -> Component.literal(stowedAnchorLabel(a)), null, null);
+            box.addChild(stowedAnchorDropdown.root);
+            stowedPxField = animNumField(-4f, 4f);
+            stowedPyField = animNumField(-4f, 4f);
+            stowedPzField = animNumField(-4f, 4f);
+            UIElement sPosRow = row(21f, 4f);
+            sPosRow.addChildren(fixedLabel("位置", 16f, COL_DIM).layout(w(24f)), stowedPxField, stowedPyField, stowedPzField);
+            box.addChild(sPosRow);
+            stowedRxField = animNumField(-360f, 360f);
+            stowedRyField = animNumField(-360f, 360f);
+            stowedRzField = animNumField(-360f, 360f);
+            UIElement sRotRow = row(21f, 4f);
+            sRotRow.addChildren(fixedLabel("旋转", 16f, COL_DIM).layout(w(24f)), stowedRxField, stowedRyField, stowedRzField);
+            box.addChild(sRotRow);
+            UIElement sBtnRow = row(22f, 4f);
+            sBtnRow.addChildren(
+                    flexButton("应用入鞘姿态", 86f, this::applyStowedFields),
+                    flexButton("清除入鞘", 70f, this::clearStowed));
+            box.addChild(sBtnRow);
+            stowedPreviewCheck = new Button();
+            styleContainedButton(stowedPreviewCheck, 8.5f);
+            stowedPreviewCheck.layout(l -> {
+                l.widthPercent(100f);
+                l.height(20f);
+                l.minWidth(0f);
+                l.flexShrink(0f);
+            });
+            updateCheckButton(stowedPreviewCheck, "预览入鞘状态", false);
+            stowedPreviewCheck.setOnClick(e -> toggleStowedPreview(!stowedPreview));
+            box.addChild(stowedPreviewCheck);
+            box.addChild(wrapLabel("预览：半透明方块为人形参考（颈→躯干→腿），武器按入鞘姿态挂在左/右腰或背后；可在 3D 视图拖动旋转查看。", COL_DIM));
+
             box.addChild(sectionTitle("形态"));
             formsContainer = new UIElement();
             formsContainer.layout(l -> {
@@ -2365,7 +2471,7 @@ public final class ClientWorkbenchUI {
 
             if (topBar != null && !refineMode) {
                 // 武器名称已移到左栏，顶栏按操作按钮总宽度决定单行 / 两行
-                float reserve = stationMode == 0 ? 390f : 290f;
+                float reserve = stationMode == 0 ? 430f : 330f;
                 if (innerW >= reserve + 30f) {
                     topBar.layout(l -> {
                         l.height(22f);
@@ -2385,7 +2491,7 @@ public final class ClientWorkbenchUI {
             }
 
             // 小窗 / 高 GUI 缩放时工作区高度紧张（如 1900×950 窗口 + GUI 缩放 3~4，工作区只剩 ~190 单位）：
-            // 右栏多行「成品预估」+ 重复的「当前页面」标题会把标签页内容区压到几乎为 0（docs/60 之后的反馈）。
+            // 右栏多行「成品预估」+ 重复的「当前页面」标题会把标签页内容区压到几乎为 0（docs/68 紧凑布局）。
             // 紧凑模式收起这两项（成品预估明细改在「检查」弹窗查看，底部摘要仍显示攻击区间），把高度留给材料/UV 页面。
             compactRightPanel = h < 380f;
             if (infoCard != null) infoCard.setDisplay(!compactRightPanel);
@@ -2499,6 +2605,17 @@ public final class ClientWorkbenchUI {
             Blueprint bp = ws.blueprint().orElse(null);
             bpTitleLabel.setText(Component.literal(bp != null ? bp.manifest().name()
                     : (ws.blueprintId().map(ResourceLocation::getPath).orElse("未命名蓝图"))));
+            if (bpBaseLabel != null) {
+                var selBase = selectedBase(ws);
+                if (selBase != null) {
+                    double eff = com.morrow.glorymod.blueprint.WeaponBaseRules.efficiencyOf(selBase);
+                    bpBaseLabel.setText(Component.literal("剑胚 " + selBase.displayName()
+                            + " · 工艺 +" + Math.round((eff - 1.0) * 100) + "%"));
+                    bpBaseLabel.setDisplay(true);
+                } else {
+                    bpBaseLabel.setDisplay(false);
+                }
+            }
             syncingWeaponSelector = true;
             if (weaponTypeBar != null) {
                 weaponTypeBar.setCandidates(sortedWeaponTypes());
@@ -2682,6 +2799,7 @@ public final class ClientWorkbenchUI {
                 case "shear_blade" -> "剪刃";
                 case "bow_limb" -> "弓臂";
                 case "crossbow_body" -> "弩身";
+                case "sheath" -> "刀鞘";
                 case "core" -> "核心";
                 default -> slot;
             };
@@ -3020,6 +3138,9 @@ public final class ClientWorkbenchUI {
             }
             if (!isHandPoseDragging() && System.nanoTime() - lastHandPoseSentNanos > 400_000_000L) {
                 syncHandPoseFieldsFromOffset(ws.handPoseOffset());
+            }
+            if (bp != null) {
+                syncStowedFieldsFromBlueprint(bp);
             }
             if (bp != null) {
                 StringBuilder fk = new StringBuilder(ws.revision() + ":");
@@ -3744,7 +3865,7 @@ public final class ClientWorkbenchUI {
             if (previewWorstLabel == null || previewBestLabel == null || ws == null) return;
             try {
                 com.morrow.glorymod.material.AttributeResolver.RangePreview rp =
-                        com.morrow.glorymod.material.AttributeResolver.previewRange(ws.parts(), ws.weaponType(), previewPartMaterials);
+                        com.morrow.glorymod.material.AttributeResolver.previewRange(effectivePartsFor(ws), ws.weaponType(), previewPartMaterials, previewEfficiency(ws));
                 // 攻击距离：依据蓝图模型实际长度（握持锚点中部 → 最远顶点），与成品一致保留一位小数
                 double reach = -1.0;
                 try {
@@ -3752,8 +3873,11 @@ public final class ClientWorkbenchUI {
                     for (PartState p : ws.parts()) {
                         tfMap.put(p.partId(), p.transform());
                     }
+                    var bpForReach = ws.blueprint().orElse(null);
+                    var dualForReach = bpForReach == null || bpForReach.manifest().forms().isEmpty() ? null
+                            : bpForReach.manifest().forms().get(0).dual().orElse(null);
                     reach = com.morrow.glorymod.weapon.WeaponReach.computeForBlueprint(
-                            ws.blueprint().orElse(null), ws.parts(), tfMap, ws.handAnchorPartId());
+                            bpForReach, ws.parts(), tfMap, ws.handAnchorPartId(), dualForReach);
                 } catch (Throwable ignored) {
                     reach = -1.0;
                 }
@@ -3808,7 +3932,7 @@ public final class ClientWorkbenchUI {
                 return;
             }
             try {
-                var rp = com.morrow.glorymod.material.AttributeResolver.previewRange(ws.parts(), ws.weaponType(), (ResourceLocation) null);
+                var rp = com.morrow.glorymod.material.AttributeResolver.previewRange(effectivePartsFor(ws), ws.weaponType(), (ResourceLocation) null, previewEfficiency(ws));
                 previewWorstStats = rp.worst();
                 previewBestStats = rp.best();
                 assemblyRangeLabel.setText(Component.literal(
@@ -3841,6 +3965,7 @@ public final class ClientWorkbenchUI {
             com.morrow.glorymod.config.data.WeaponTypeDef wt = GloryData.weaponType(ws.weaponType());
             List<String> slots = new ArrayList<>();
             if (wt != null) slots.addAll(wt.effectiveSlots());
+            if (!slots.contains("sheath")) slots.add("sheath");
             if (slots.isEmpty()) slots.addAll(List.of("blade", "grip"));
             StringBuilder key = new StringBuilder(ws.weaponType().toString()).append('|')
                     .append(selectedId == null ? "" : selectedId).append('|');
@@ -3897,9 +4022,30 @@ public final class ClientWorkbenchUI {
 
         private record CostSummary(String text, String shortageText, boolean any) {}
 
+        /** docs/60 M2（修订）：当前会话选用的剑胚定义（未选/类型不符返回 null）。 */
+        private static com.morrow.glorymod.config.data.WeaponBaseDef selectedBase(WorkbenchSession ws) {
+            return ws == null ? null : com.morrow.glorymod.blueprint.WeaponBaseRules
+                    .resolveSelected(ws.baseId(), ws.weaponType());
+        }
+
+        /** 结算/预览视角部件：会话自选 fills + 所选剑胚底料（不修改会话部件）。 */
+        private static List<PartState> effectivePartsFor(WorkbenchSession ws) {
+            if (ws == null) {
+                return List.of();
+            }
+            var def = selectedBase(ws);
+            return def == null ? ws.parts()
+                    : com.morrow.glorymod.blueprint.WeaponBaseRules.withBaseFills(ws.parts(), def, ws.weaponType());
+        }
+
+        /** 当前所选剑胚的工艺系数（无剑胚 1.0）。 */
+        private static double previewEfficiency(WorkbenchSession ws) {
+            return com.morrow.glorymod.blueprint.WeaponBaseRules.efficiencyOf(selectedBase(ws));
+        }
+
         private CostSummary computeCostSummary(WorkbenchSession ws) {
             try {
-                Map<ResourceLocation, Integer> cost = MaterialCostCalculator.compute(ws.parts(), GloryData::material);
+                Map<ResourceLocation, Integer> cost = MaterialCostCalculator.compute(effectivePartsFor(ws), GloryData::material);
                 if (cost.isEmpty()) return new CostSummary("未设定", "", false);
                 List<String> partsTxt = new ArrayList<>();
                 List<String> missingTxt = new ArrayList<>();
@@ -3914,6 +4060,14 @@ public final class ClientWorkbenchUI {
                 }
                 String txt = String.join("、", partsTxt);
                 if (cost.size() > 3) txt += " 等" + cost.size() + "种";
+                var sb = selectedBase(ws);
+                if (sb != null && ws.baseId().isPresent()) {
+                    txt = txt.isEmpty() ? "" : txt + " · ";
+                    txt += "剑胚 " + sb.displayName() + "×1";
+                    if (!creativePlayer() && com.morrow.glorymod.item.WeaponBaseItem.count(player, ws.baseId().get()) < 1) {
+                        missingTxt.add("剑胚 " + sb.displayName() + "×1");
+                    }
+                }
                 String miss = String.join("、", missingTxt.size() > 3 ? missingTxt.subList(0, 3) : missingTxt);
                 if (missingTxt.size() > 3) miss += " 等" + missingTxt.size() + "种";
                 return new CostSummary(txt, miss, true);
@@ -3929,7 +4083,7 @@ public final class ClientWorkbenchUI {
             List<MissingMaterial> out = new ArrayList<>();
             if (ws == null || creativePlayer()) return out;
             try {
-                Map<ResourceLocation, Integer> cost = MaterialCostCalculator.compute(ws.parts(), GloryData::material);
+                Map<ResourceLocation, Integer> cost = MaterialCostCalculator.compute(effectivePartsFor(ws), GloryData::material);
                 for (Map.Entry<ResourceLocation, Integer> e : cost.entrySet()) {
                     var item = BuiltInRegistries.ITEM.get(e.getKey());
                     if (item == null || item == Items.AIR || e.getValue() == null || e.getValue() <= 0) continue;
@@ -3940,6 +4094,14 @@ public final class ClientWorkbenchUI {
                     }
                 }
             } catch (Throwable ignored) {
+            }
+            var sb = selectedBase(ws);
+            if (ws.baseId().isPresent() && sb != null && !creativePlayer()) {
+                int haveBase = com.morrow.glorymod.item.WeaponBaseItem.count(player, ws.baseId().get());
+                if (haveBase < 1) {
+                    out.add(new MissingMaterial(com.morrow.glorymod.item.WeaponBaseItem.stackFor(ws.baseId().get()),
+                            sb.displayName() + "（剑胚）", 1, haveBase));
+                }
             }
             return out;
         }
@@ -4091,7 +4253,7 @@ public final class ClientWorkbenchUI {
                 // 行高 24 + 间距 6：按钮（19 高 + 上下各 1 边距）完整落在行内，相邻行边框不会相叠
                 UIElement r = row(24f, 6f);
                 r.layout(l -> l.minWidth(0f));
-                String text = i + " · " + weaponTypeLabel(ref.weaponType());
+                String text = i + " · " + weaponTypeLabel(ref.weaponType()) + (ref.dual().isPresent() ? " · 双持" : "");
                 Label lbl = fixedLabel(text, 16f, (i == previewFormIndex || i == animEditFormIndex) ? COL_GOLD : COL_TEXT);
                 lbl.layout(l -> {
                     l.flex(1f);
@@ -4100,7 +4262,8 @@ public final class ClientWorkbenchUI {
                     l.flexShrink(1f);
                 });
                 int idx = i;
-                r.addChildren(lbl, compactButton("预览", 36f, () -> previewForm(idx)));
+                r.addChildren(lbl, compactButton("预览", 32f, () -> previewForm(idx)),
+                        compactButton("双持", 32f, () -> openFormDualDialog(idx)));
                 if (i > 0) {
                     r.addChild(compactButton("动画", 34f, () -> enterAnimEdit(idx)));
                     r.addChild(compactButton("删", 26f, () -> {
@@ -4115,6 +4278,179 @@ public final class ClientWorkbenchUI {
             if (forms.isEmpty()) {
                 formsContainer.addChild(fixedLabel("暂无形态", 12f, COL_DIM));
             }
+        }
+
+        private static List<String> partIdsOf(List<PartState> parts) {
+            List<String> ids = new ArrayList<>();
+            if (parts != null) {
+                for (PartState p : parts) {
+                    ids.add(p.partId());
+                }
+            }
+            return ids;
+        }
+
+        /** 双持预览：把左手组摆到左侧握持点（姿态偏移绕握点旋转），右手组保持原位。 */
+        private void applyDualLeftPreview(PartSceneObject obj, TransformData partTf, com.morrow.glorymod.weapon.DualWield dual,
+                                          Map<String, TransformData> targets) {
+            String anchorPid = dual.offhandAnchorPartId();
+            TransformData anchorTf = targets.getOrDefault(anchorPid, TransformData.IDENTITY);
+            TransformData pose = dual.offhandPoseOffset();
+            Quaternionf pq = new Quaternionf(pose.qx(), pose.qy(), pose.qz(), pose.qw()).normalize();
+            Matrix4f invPose = new Matrix4f().translate(pose.px(), pose.py(), pose.pz()).rotate(pq).invert();
+            Matrix4f anchorInv = new Matrix4f(transformToMatrix(anchorTf)).invert();
+            // 左手握点相对场景原点的显示位置（始终按对象自身局部空间旋转缩放）
+            Vector3f grip = new Vector3f(-0.78f, 0.0f, 0.16f);
+            Matrix4f m = new Matrix4f().translate(anchor.x + grip.x, anchor.y + grip.y, anchor.z + grip.z);
+            m.mul(invPose).mul(anchorInv).mul(transformToMatrix(partTf));
+            Vector3f pos = m.getTranslation(new Vector3f());
+            Quaternionf rot = m.getNormalizedRotation(new Quaternionf()).normalize();
+            Vector3f scl = m.getScale(new Vector3f());
+            obj.transform().position(pos);
+            obj.transform().rotation(rot);
+            obj.transform().localScale(new Vector3f(
+                    Math.abs(scl.x) < 1e-4f ? 1f : scl.x,
+                    Math.abs(scl.y) < 1e-4f ? 1f : scl.y,
+                    Math.abs(scl.z) < 1e-4f ? 1f : scl.z));
+        }
+
+        private static Matrix4f transformToMatrix(TransformData t) {
+            Quaternionf q = new Quaternionf(t.qx(), t.qy(), t.qz(), t.qw()).normalize();
+            return new Matrix4f().translate(t.px(), t.py(), t.pz()).rotate(q).scale(t.sx(), t.sy(), t.sz());
+        }
+
+        /** docs/60 M5：形态双持分组编辑弹窗（右手/左手切换、左手锚点、左手握姿偏移）。 */
+        private void openFormDualDialog(int formIndex) {
+            WorkbenchSession ws = workbench == null ? null : workbench.session();
+            Blueprint bp = ws == null ? null : ws.blueprint().orElse(null);
+            if (bp == null || formIndex < 0 || formIndex >= bp.manifest().forms().size()) {
+                return;
+            }
+            BlueprintFormRef ref = bp.manifest().forms().get(formIndex);
+            com.morrow.glorymod.weapon.DualWield existing = ref.dual().orElse(null);
+            List<String> partIds = partIdsOf(ws.parts());
+            if (partIds.isEmpty()) {
+                setStatus("! 请先添加部件再设置双持", true);
+                return;
+            }
+            java.util.LinkedHashSet<String> leftSet = new java.util.LinkedHashSet<>();
+            if (existing != null) {
+                leftSet.addAll(existing.offhandParts());
+            } else {
+                // 默认把最后一个部件分给左手，方便快速开启
+                leftSet.add(partIds.get(partIds.size() - 1));
+            }
+            String[] anchorHolder = {existing != null && leftSet.contains(existing.offhandAnchorPartId())
+                    ? existing.offhandAnchorPartId() : leftSet.iterator().next()};
+            TransformData initPose = existing != null ? existing.offhandPoseOffset() : TransformData.IDENTITY;
+            float[] euler = FormAnimSupport.quaternionToEulerDegrees(initPose);
+
+            FittedDialog d = baseDialog("形态双持 · " + weaponTypeLabel(ref.weaponType()), 380f);
+            UIElement box = column(4f);
+            box.layout(l -> l.flexShrink(0f));
+            box.addChild(wrapLabel("双持：把本形态的部件拆成右手组与左手组两把（不做镜像/复制，不占副手物品）。主手持有且副手为空时生效。", COL_DIM));
+            box.addChild(fixedLabel("部件分组（点按钮切换右手/左手）", 12f, COL_DIM));
+            for (String pid : partIds) {
+                PartState ps = ws.part(pid);
+                UIElement row = row(20f, 4f);
+                Label nm = fixedLabel(pid + (ps != null ? " · " + slotLabel(ps.slot()) : ""), 12f, COL_TEXT);
+                nm.layout(l -> { l.flex(1f); l.widthAuto(); l.minWidth(0f); l.flexShrink(1f); });
+                Button sideBtn = compactButton(leftSet.contains(pid) ? "左手" : "右手", 50f, () -> {
+                });
+                sideBtn.setOnClick(e -> {
+                    if (leftSet.contains(pid)) {
+                        if (leftSet.size() <= 1) {
+                            setStatus("! 左手组至少保留一个部件", true);
+                            return;
+                        }
+                        leftSet.remove(pid);
+                    } else {
+                        if (leftSet.size() >= partIds.size() - 1) {
+                            setStatus("! 右手组至少保留一个部件", true);
+                            return;
+                        }
+                        leftSet.add(pid);
+                    }
+                    sideBtn.setText(Component.literal(leftSet.contains(pid) ? "左手" : "右手"));
+                    if (!leftSet.contains(anchorHolder[0])) {
+                        anchorHolder[0] = leftSet.iterator().next();
+                    }
+                });
+                row.addChildren(nm, sideBtn);
+                box.addChild(row);
+            }
+            Label anchorLbl = fixedLabel("", 12f, COL_TEXT);
+            Runnable refreshAnchorLabel = () -> anchorLbl.setText(Component.literal("左手锚点：" + anchorHolder[0]));
+            refreshAnchorLabel.run();
+            Button anchorBtn = compactButton("切换左手锚点", 94f, () -> {
+                List<String> opts = new ArrayList<>(leftSet);
+                if (opts.isEmpty()) {
+                    return;
+                }
+                int idx = opts.indexOf(anchorHolder[0]);
+                anchorHolder[0] = opts.get((idx + 1) % opts.size());
+                refreshAnchorLabel.run();
+            });
+            UIElement anchorRow = row(20f, 4f);
+            anchorRow.addChildren(anchorLbl, anchorBtn);
+            box.addChild(anchorRow);
+
+            box.addChild(fixedLabel("左手握姿偏移（相对左手锚点，和右手握姿同一套语义）", 12f, COL_DIM));
+            TextField px = animNumField(-4f, 4f), py = animNumField(-4f, 4f), pz = animNumField(-4f, 4f);
+            px.setText(fmtF(initPose.px()), false);
+            py.setText(fmtF(initPose.py()), false);
+            pz.setText(fmtF(initPose.pz()), false);
+            UIElement posRow = row(21f, 4f);
+            posRow.addChildren(fixedLabel("位置", 16f, COL_DIM).layout(w(24f)), px, py, pz);
+            box.addChild(posRow);
+            TextField rx = animNumField(-360f, 360f), ry = animNumField(-360f, 360f), rz = animNumField(-360f, 360f);
+            rx.setText(fmtF(euler[0]), false);
+            ry.setText(fmtF(euler[1]), false);
+            rz.setText(fmtF(euler[2]), false);
+            UIElement rotRow = row(21f, 4f);
+            rotRow.addChildren(fixedLabel("旋转", 16f, COL_DIM).layout(w(24f)), rx, ry, rz);
+            box.addChild(rotRow);
+
+            UIElement btnRow = row(22f, 4f);
+            btnRow.addChildren(
+                    flexButton("应用双持", 78f, () -> {
+                        if (leftSet.isEmpty() || leftSet.size() >= partIds.size()) {
+                            setStatus("! 左手组与右手组都必须非空", true);
+                            return;
+                        }
+                        if (!leftSet.contains(anchorHolder[0])) {
+                            setStatus("! 左手锚点必须属于左手组", true);
+                            return;
+                        }
+                        TransformData pose = FormAnimSupport.fromEulerDegrees(
+                                floatOr(px, 0f), floatOr(py, 0f), floatOr(pz, 0f),
+                                floatOr(rx, 0f), floatOr(ry, 0f), floatOr(rz, 0f), 1f, 1f, 1f);
+                        if (!TransformData.isValid(pose) || Math.abs(pose.px()) > 4f
+                                || Math.abs(pose.py()) > 4f || Math.abs(pose.pz()) > 4f) {
+                            setStatus("! 左手握姿位置需在 ±4 米以内", true);
+                            return;
+                        }
+                        JsonArray arr = new JsonArray();
+                        for (String pid : leftSet) {
+                            arr.add(pid);
+                        }
+                        sendOp("set_form_dual", obj("formId", ref.formId().toString(), "enabled", true,
+                                "offhandParts", arr, "offhandAnchorPartId", anchorHolder[0],
+                                "px", pose.px(), "py", pose.py(), "pz", pose.pz(),
+                                "qx", pose.qx(), "qy", pose.qy(), "qz", pose.qz(), "qw", pose.qw()), true);
+                        d.close();
+                        setStatus("已设置双持：左手组 " + leftSet.size() + " 个部件，锚点 " + anchorHolder[0], false);
+                    }),
+                    flexButton("清除双持", 70f, () -> {
+                        sendOp("set_form_dual", obj("formId", ref.formId().toString(), "enabled", false), true);
+                        d.close();
+                        setStatus("已清除该形态的双持设置", false);
+                    }));
+            box.addChild(btnRow);
+            d.addContent(box);
+            d.setBodyHeight(132f + partIds.size() * 24f);
+            addSingleCloseButton(d, "关闭");
+            d.show(root);
         }
 
         private void previewForm(int formIndex) {
@@ -4141,15 +4477,25 @@ public final class ClientWorkbenchUI {
                         FormAnimSupport.target(animJson, p.partId(), p.transform()), p));
             }
             previewTargetMap = targets;
+            com.morrow.glorymod.weapon.DualWield previewDual = ref.dual().orElse(null);
+            java.util.Set<String> leftIds = previewDual == null || previewDual.validate(partIdsOf(ws.parts())) != null
+                    ? java.util.Set.of() : previewDual.offhandSet();
             for (PartState p : ws.parts()) {
                 PartSceneObject obj = objects.get(p.partId());
-                if (obj != null) {
+                if (obj == null) {
+                    continue;
+                }
+                if (!leftIds.isEmpty() && leftIds.contains(p.partId())) {
+                    applyDualLeftPreview(obj, targets.getOrDefault(p.partId(), p.transform()),
+                            previewDual, targets);
+                } else {
                     applyTransform(obj, targets.getOrDefault(p.partId(), p.transform()));
                 }
             }
             editor.setTransformGizmoTarget(null);
             refreshFormsHighlightSoon();
-            setStatus("+ 正在预览形态 " + formIndex + "（" + weaponTypeLabel(ref.weaponType()) + "）", false);
+            setStatus("+ 正在预览形态 " + formIndex + "（" + weaponTypeLabel(ref.weaponType())
+                    + (previewDual != null ? " · 双持：右手组在中央，左手组显示在左侧" : "") + "）", false);
         }
 
         private void applyLiveTransforms(WorkbenchSession ws) {
@@ -4416,6 +4762,75 @@ public final class ClientWorkbenchUI {
                 syncHandGizmoTransformFromArm();
             }
             setStatus("手持姿态已重置", false);
+        }
+
+        private static String stowedAnchorLabel(String anchor) {
+            if (anchor == null || anchor.isEmpty() || "none".equals(anchor)) {
+                return "不入鞘";
+            }
+            return com.morrow.glorymod.blueprint.BlueprintStowed.label(anchor) + "（" + anchor + "）";
+        }
+
+        private void syncStowedFieldsFromBlueprint(Blueprint bp) {
+            if (stowedAnchorDropdown == null || bp == null) {
+                return;
+            }
+            var stOpt = bp.manifest().stowed();
+            String anchor = stOpt.map(com.morrow.glorymod.blueprint.BlueprintStowed::anchor).orElse("none");
+            TransformData t = stOpt.map(com.morrow.glorymod.blueprint.BlueprintStowed::transform).orElse(TransformData.IDENTITY);
+            String key = anchor + "|" + t.px() + "," + t.py() + "," + t.pz() + ","
+                    + t.qx() + "," + t.qy() + "," + t.qz() + "," + t.qw();
+            if (key.equals(stowedSyncKey)) {
+                return;
+            }
+            boolean hadStowedPreviewChange = stowedSyncKey.length() > 0 && !stowedSyncKey.equals(key) && stowedPreviewActive();
+            stowedSyncKey = key;
+            stowedAnchorDropdown.setValue(anchor, false);
+            if (hadStowedPreviewChange) {
+                refreshStowedPreviewObjects();
+            }
+            float[] e = FormAnimSupport.quaternionToEulerDegrees(t);
+            if (!stowedPxField.isFocused()) stowedPxField.setText(fmtF(t.px()), false);
+            if (!stowedPyField.isFocused()) stowedPyField.setText(fmtF(t.py()), false);
+            if (!stowedPzField.isFocused()) stowedPzField.setText(fmtF(t.pz()), false);
+            if (!stowedRxField.isFocused()) stowedRxField.setText(fmtF(e[0]), false);
+            if (!stowedRyField.isFocused()) stowedRyField.setText(fmtF(e[1]), false);
+            if (!stowedRzField.isFocused()) stowedRzField.setText(fmtF(e[2]), false);
+        }
+
+        private void applyStowedFields() {
+            Blueprint bp = workbench == null ? null : workbench.session().blueprint().orElse(null);
+            String anchor = stowedAnchorDropdown == null ? "none" : stowedAnchorDropdown.getValue();
+            if (anchor == null || "none".equals(anchor)) {
+                sendStowedOp("", TransformData.IDENTITY);
+                setStatus("已清除入鞘展示", false);
+                return;
+            }
+            TransformData cur = bp == null ? TransformData.IDENTITY
+                    : bp.manifest().stowed().map(com.morrow.glorymod.blueprint.BlueprintStowed::transform).orElse(TransformData.IDENTITY);
+            float[] e = FormAnimSupport.quaternionToEulerDegrees(cur);
+            float px = floatOr(stowedPxField, cur.px()), py = floatOr(stowedPyField, cur.py()), pz = floatOr(stowedPzField, cur.pz());
+            float rx = floatOr(stowedRxField, e[0]), ry = floatOr(stowedRyField, e[1]), rz = floatOr(stowedRzField, e[2]);
+            TransformData t = FormAnimSupport.fromEulerDegrees(px, py, pz, rx, ry, rz, 1f, 1f, 1f);
+            if (!TransformData.isValid(t) || Math.abs(t.px()) > 4f || Math.abs(t.py()) > 4f || Math.abs(t.pz()) > 4f) {
+                setStatus("! 入鞘姿态位置需在 ±4 米以内", true);
+                return;
+            }
+            sendStowedOp(anchor, t);
+            stowedSyncKey = "";
+            setStatus("入鞘展示已更新：" + com.morrow.glorymod.blueprint.BlueprintStowed.label(anchor), false);
+        }
+
+        private void clearStowed() {
+            sendStowedOp("", TransformData.IDENTITY);
+            stowedSyncKey = "";
+            setStatus("已清除入鞘展示", false);
+        }
+
+        private void sendStowedOp(String anchor, TransformData t) {
+            sendOp("set_stowed", obj("anchor", anchor == null ? "" : anchor,
+                    "px", t.px(), "py", t.py(), "pz", t.pz(),
+                    "qx", t.qx(), "qy", t.qy(), "qz", t.qz(), "qw", t.qw()), false);
         }
 
         private void syncHandPoseFieldsFromOffset(TransformData t) {
@@ -4706,7 +5121,159 @@ public final class ClientWorkbenchUI {
             }
         }
 
+        private boolean stowedPreviewActive() {
+            return stowedPreview && stationMode == 0 && workbench != null;
+        }
+
+        private static com.morrow.glorymod.blueprint.BlueprintStowed stowedOf(WorkbenchSession ws) {
+            if (ws == null || ws.blueprint().isEmpty()) {
+                return null;
+            }
+            return ws.blueprint().get().manifest().stowed().orElse(null);
+        }
+
+        /** 入鞘预览姿态旋转（武器空间 → 预览世界）：绕 X 翻转 Y（身体模型 +Y 向下 → 世界 +Y 向上）· 挂点姿态 · 武器竖直绕 Z 180°。 */
+        private static Quaternionf stowedPreviewRotation(com.morrow.glorymod.blueprint.BlueprintStowed st) {
+            Quaternionf q = new Quaternionf().rotationX((float) Math.PI);
+            if (st != null) {
+                TransformData s = st.transform();
+                q.mul(new Quaternionf(s.qx(), s.qy(), s.qz(), s.qw()).normalize());
+            }
+            q.mul(new Quaternionf().rotationZ((float) Math.PI));
+            return q.normalize();
+        }
+
+        /** 入鞘预览平移：颈部基准点抬到地面以上 1.55 格，并叠加挂点平移（翻转 Y 后 +1.55）。 */
+        private static Vector3f stowedPreviewOffset(com.morrow.glorymod.blueprint.BlueprintStowed st) {
+            if (st == null) {
+                return new Vector3f(0f, 1.55f, 0f);
+            }
+            TransformData s = st.transform();
+            return new Vector3f(s.px(), -s.py() + 1.55f, s.pz());
+        }
+
+        private void toggleStowedPreview(boolean on) {
+            stowedPreview = on && stationMode == 0 && workbench != null;
+            if (stowedPreviewCheck != null) {
+                updateCheckButton(stowedPreviewCheck, "预览入鞘状态", stowedPreview);
+            }
+            refreshStowedPreviewObjects();
+            if (stowedPreview) {
+                frameStowedPreview();
+                setStatus("入鞘预览：半透明方块为人体参考；「入鞘展示」中可调挂点与姿态", false);
+            } else {
+                setStatus("已退出入鞘预览", false);
+            }
+        }
+
+        private void refreshStowedPreviewObjects() {
+            if (workbench == null) {
+                return;
+            }
+            WorkbenchSession ws = workbench.session();
+            for (PartState p : ws.parts()) {
+                PartSceneObject o = objects.get(p.partId());
+                if (o != null) {
+                    applyTransform(o, transformForCurrentMode(ws, p));
+                }
+            }
+            if (stowedPreviewActive()) {
+                ensureStowedBodyGuide();
+            } else {
+                removeStowedBodyGuide();
+            }
+        }
+
+        private void ensureStowedBodyGuide() {
+            try {
+                if (stowedGuideTorso == null) {
+                    stowedGuideTorso = createBodyGuide("__body_torso", 0.5f, 0.75f, 0.25f, 1.55f - 0.375f);
+                }
+                if (stowedGuideLegs == null) {
+                    stowedGuideLegs = createBodyGuide("__body_legs", 0.46f, 0.72f, 0.24f, 1.55f - 0.75f - 0.36f);
+                }
+            } catch (Throwable ignored) {
+                stowedGuideTorso = null;
+                stowedGuideLegs = null;
+            }
+        }
+
+        private PartSceneObject createBodyGuide(String id, float w, float h, float d, float centerY) {
+            PartMeshData mesh = PartMeshData.cube(w, h, d, "");
+            PartState fake = new PartState(id, "sheath", null, "", 100, List.of(), List.of(),
+                    TransformData.IDENTITY, false);
+            PartSceneObject o = new PartSceneObject(fake, mesh);
+            o.setSolidPreview(true, 0x7090A4B8);
+            o.transform().position(new Vector3f(anchor.x, anchor.y + centerY, anchor.z));
+            o.transform().rotation(new Quaternionf());
+            o.transform().localScale(new Vector3f(1f, 1f, 1f));
+            editor.addSceneObject(o);
+            return o;
+        }
+
+        private void removeStowedBodyGuide() {
+            if (stowedGuideTorso != null) {
+                try { editor.removeSceneObject(stowedGuideTorso); } catch (Throwable ignored) {}
+                stowedGuideTorso = null;
+            }
+            if (stowedGuideLegs != null) {
+                try { editor.removeSceneObject(stowedGuideLegs); } catch (Throwable ignored) {}
+                stowedGuideLegs = null;
+            }
+        }
+
+        private void frameStowedPreview() {
+            if (!stowedPreviewActive()) {
+                return;
+            }
+            float cw = editor.scene.getContentWidth(), ch = editor.scene.getContentHeight();
+            if (cw <= 2f || ch <= 2f) {
+                return;
+            }
+            float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, minZ = Float.MAX_VALUE;
+            float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
+            boolean any = false;
+            List<PartSceneObject> all = new ArrayList<>(objects.values());
+            if (stowedGuideTorso != null) all.add(stowedGuideTorso);
+            if (stowedGuideLegs != null) all.add(stowedGuideLegs);
+            Vector3f tmp = new Vector3f();
+            for (PartSceneObject obj : all) {
+                float[] b = obj.localBounds();
+                if (b == null || b.length < 6) continue;
+                Matrix4f world = obj.transform().localToWorldMatrix();
+                for (int i = 0; i < 8; i++) {
+                    tmp.set((i & 1) == 0 ? b[0] : b[3], (i & 2) == 0 ? b[1] : b[4], (i & 4) == 0 ? b[2] : b[5]);
+                    world.transformPosition(tmp);
+                    minX = Math.min(minX, tmp.x); maxX = Math.max(maxX, tmp.x);
+                    minY = Math.min(minY, tmp.y); maxY = Math.max(maxY, tmp.y);
+                    minZ = Math.min(minZ, tmp.z); maxZ = Math.max(maxZ, tmp.z);
+                }
+                any = true;
+            }
+            if (!any) return;
+            Vector3f center = new Vector3f((minX + maxX) * 0.5f, (minY + maxY) * 0.5f, (minZ + maxZ) * 0.5f);
+            float hx = (maxX - minX) * 0.5f, hy = (maxY - minY) * 0.5f, hz = (maxZ - minZ) * 0.5f;
+            float radius = Math.max(0.05f, (float) Math.sqrt(hx * hx + hy * hy + hz * hz));
+            float aspect = Math.max(0.35f, cw / ch);
+            float tanHalf = (float) Math.tan(Math.toRadians(30.0));
+            float zoom = clamp(Math.max(radius / tanHalf, radius / (tanHalf * aspect)) * 1.16f, 0.6f, 64f);
+            editor.scene.setCenter(center);
+            editor.scene.setCameraYawAndPitch(-135f, 32f);
+            editor.scene.setZoom(zoom);
+        }
+
         private void applyTransform(PartSceneObject obj, TransformData t) {
+            if (stowedPreviewActive() && obj != null && obj != stowedGuideTorso && obj != stowedGuideLegs) {
+                var st = stowedOf(workbench.session());
+                Quaternionf pose = stowedPreviewRotation(st);
+                Vector3f off = stowedPreviewOffset(st);
+                Vector3f pos = new Vector3f(t.px(), t.py(), t.pz()).rotate(pose).add(off);
+                Quaternionf rot = new Quaternionf(pose).mul(new Quaternionf(t.qx(), t.qy(), t.qz(), t.qw()).normalize());
+                obj.transform().position(new Vector3f(anchor.x + pos.x, anchor.y + pos.y, anchor.z + pos.z));
+                obj.transform().rotation(rot.normalize());
+                obj.transform().localScale(new Vector3f(t.sx(), t.sy(), t.sz()));
+                return;
+            }
             obj.transform().position(new Vector3f(anchor.x + t.px(), anchor.y + t.py(), anchor.z + t.pz()));
             obj.transform().rotation(new Quaternionf(t.qx(), t.qy(), t.qz(), t.qw()).normalize());
             obj.transform().localScale(new Vector3f(t.sx(), t.sy(), t.sz()));
@@ -4848,6 +5415,16 @@ public final class ClientWorkbenchUI {
                 case "base64" -> "Base64 数据无效";
                 case "snapshot" -> "快照数据无效";
                 case "rename_part" -> "重命名部件失败";
+                case "not_design_table" -> "拓本只能在蓝图绘制台进行";
+                case "not_weapon" -> "主手没有可拓本的武器";
+                case "no_mesh_data" -> "这把武器没有内嵌 3D 模型数据";
+                case "no_parts" -> "这把武器没有部件数据";
+                case "missing_mesh" -> "缺少部件网格数据";
+                case "invalid_mesh" -> "部件网格数据无效";
+                case "invalid_part" -> "部件数据无效";
+                case "too_large" -> "蓝图超过体积上限";
+                case "invalid_blueprint" -> "生成的蓝图未通过校验";
+                case "unknown_base" -> "剑胚不存在或不适用于该武器类型";
                 default -> d;
             };
         }
@@ -4862,6 +5439,10 @@ public final class ClientWorkbenchUI {
             } else if (activeGame == GameKind.POLISH
                     && "glory_forge.msg.polish_expired".equals(payload.messageKey())) {
                 closeModal();
+            }
+            if (payload.error() && Minecraft.getInstance().screen instanceof CraftScreen) {
+                // 失败提示必须可见：工艺叠层会遮住底部状态栏，出错时先关闭叠层再显示原因（docs/60 M4 修正）
+                Minecraft.getInstance().popGuiLayer();
             }
             setStatus((payload.error() ? "! " : "+ ") + text, payload.error());
             recordCraftLog(text, payload.error());
@@ -4940,6 +5521,172 @@ public final class ClientWorkbenchUI {
             }
         }
 
+        /** docs/60 M1：把主手成品 3D 武器拓本成蓝图（消耗武器，不返还；蓝图记录模型/部件/材料/形态/握姿）。 */
+        private void openLithographDialog() {
+            var player = Minecraft.getInstance().player;
+            ItemStack hand = player == null ? ItemStack.EMPTY : player.getMainHandItem();
+            String name = hand.isEmpty() ? "" : hand.getHoverName().getString();
+            var wm = hand.get(ModDataComponents.WEAPON_MESHES.get());
+            var prog = hand.get(ModDataComponents.ASSEMBLY_PROGRESS.get());
+            boolean valid = !hand.isEmpty() && hand.getItem() == com.morrow.glorymod.registry.ModItems.MODULAR_WEAPON.get()
+                    && wm != null && !wm.meshes().isEmpty() && prog != null && !prog.parts().isEmpty();
+            FittedDialog d = baseDialog("武器拓本", 300f);
+            UIElement box = column(4f);
+            box.layout(l -> l.flexShrink(0f));
+            if (valid) {
+                int fillCount = 0;
+                for (PartState p : prog.parts()) {
+                    fillCount += p.fills() == null ? 0 : p.fills().size();
+                }
+                box.addChildren(
+                        fixedLabel("主手武器：" + name, 12f, COL_TEXT),
+                        wrapLabel("部件 " + prog.parts().size() + " 个 · 内嵌网格 " + wm.meshes().size()
+                                + " 份 · 材料填充 " + fillCount + " 条", COL_DIM),
+                        wrapLabel("拓本会把模型、部件、材料/体积、形态与握姿写入蓝图。", COL_DIM),
+                        wrapLabel("此武器会被消耗且不返还；打磨/铭文/宝石需在成品上重新精修。", 0xFFFF9A8C));
+            } else {
+                box.addChildren(
+                        wrapLabel("主手需持有一把带 3D 模型数据的成品武器（战利品橙武或银武）。", 0xFFFF9A8C),
+                        fixedLabel("当前主手：" + (name.isEmpty() ? "空手" : name), 12f, COL_DIM));
+            }
+            d.addContent(box);
+            d.setBodyHeight(valid ? 92f : 46f);
+            if (valid) {
+                addDialogButtons(d, "拓本", () -> {
+                    PacketDistributor.sendToServer(new C2SBlueprintOpPayload("lithograph_weapon", "{}"));
+                    setStatus("正在拓本…", false);
+                    return true;
+                });
+            } else {
+                addSingleCloseButton(d, "关闭");
+            }
+            d.show(root);
+        }
+
+        /** docs/60 M6：扫描 glory_import/ 的 .obj 列表并选择导入（替换当前选中部件网格）。 */
+        private void openImportModelDialog() {
+            if (selectedId == null || workbench == null || workbench.session().part(selectedId) == null) {
+                setStatus("! 请先在 3D 视图或左栏选中要导入模型的部件", true);
+                return;
+            }
+            java.nio.file.Path dir = Minecraft.getInstance().gameDirectory.toPath().resolve("glory_import");
+            List<java.nio.file.Path> objs = new ArrayList<>();
+            try {
+                Files.createDirectories(dir);
+                try (var stream = Files.list(dir)) {
+                    stream.filter(java.nio.file.Files::isRegularFile)
+                            .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".obj"))
+                            .sorted(Comparator.comparing(p -> p.getFileName().toString().toLowerCase(Locale.ROOT)))
+                            .forEach(objs::add);
+                }
+            } catch (Throwable t) {
+                setStatus("! 无法读取 glory_import 目录：" + t.getMessage(), true);
+                return;
+            }
+            FittedDialog d = baseDialog("导入模型 · OBJ", 420f);
+            UIElement box = column(4f);
+            box.layout(l -> l.flexShrink(0f));
+            box.addChild(wrapLabel("目录：" + dir.toString(), COL_DIM));
+            float targetLen = floatOr(importLengthField, 0.6f);
+            box.addChild(wrapLabel("当前部件：" + selectedId + " · 目标最长边 " + fmtF(targetLen)
+                    + " m；同名 .png 自动内嵌为贴图（外观：" + (importTintFromMaterial ? "自带贴图 + 材料色调" : "仅自带贴图（换材不变色）")
+                    + "；超限会自动缩放）。", COL_DIM));
+            int shown = 0;
+            for (java.nio.file.Path obj : objs) {
+                if (shown >= 12) {
+                    box.addChild(wrapLabel("… 还有 " + (objs.size() - shown) + " 个文件，请精简目录或用「刷新」查看", COL_DIM));
+                    break;
+                }
+                String fn = obj.getFileName().toString();
+                String base = fn.substring(0, fn.length() - 4);
+                boolean hasPng = Files.isRegularFile(obj.resolveSibling(base + ".png"));
+                String label = fn.length() > 34 ? fn.substring(0, 31) + "..." : fn;
+                Button btn = flexButton(label + (hasPng ? "  [贴图]" : ""), 10f, () -> {
+                    d.close();
+                    importObjFile(obj, floatOr(importLengthField, 0.6f), importTintFromMaterial);
+                });
+                btn.layout(l -> l.height(20f).minWidth(0f).flexShrink(0f));
+                box.addChild(btn);
+                shown++;
+            }
+            if (objs.isEmpty()) {
+                box.addChild(wrapLabel("glory_import/ 中暂无 .obj 文件：把模型与同名 .png 放进去后重新打开此窗口。", COL_DIM));
+            }
+            UIElement btnRow = row(22f, 4f);
+            btnRow.addChildren(flexButton("刷新", 60f, () -> {
+                d.close();
+                openImportModelDialog();
+            }), flexButton(importTintFromMaterial ? "外观：贴图+材料色" : "外观：仅贴图", 118f, () -> {
+                importTintFromMaterial = !importTintFromMaterial;
+                d.close();
+                openImportModelDialog();
+            }));
+            box.addChild(btnRow);
+            d.addContent(box);
+            d.setBodyHeight(96f + Math.max(1, shown) * 22f + (objs.size() > 12 ? 16f : 0f));
+            addSingleCloseButton(d, "关闭");
+            d.show(root);
+        }
+
+        private void importObjFile(java.nio.file.Path objFile, float targetLength, boolean tintFromMaterial) {
+            try {
+                if (objFile == null || !Files.isRegularFile(objFile)) {
+                    setStatus("! 找不到模型文件", true);
+                    return;
+                }
+                String fn = objFile.getFileName().toString();
+                String base = fn.toLowerCase(Locale.ROOT).endsWith(".obj") ? fn.substring(0, fn.length() - 4) : fn;
+                long size = Files.size(objFile);
+                if (size > ObjImporter.MAX_OBJ_CHARS) {
+                    setStatus("! OBJ 文件过大（上限 " + (ObjImporter.MAX_OBJ_CHARS / 1024) + " KB），请减面后重试", true);
+                    return;
+                }
+                String objText = Files.readString(objFile, java.nio.charset.StandardCharsets.UTF_8);
+                byte[] png = null;
+                java.nio.file.Path pngPath = objFile.resolveSibling(base + ".png");
+                if (Files.isRegularFile(pngPath)) {
+                    png = ObjImporter.fitPng(Files.readAllBytes(pngPath));
+                    if (png != null && png.length > PartMeshData.MAX_TEXTURE_BYTES) {
+                        setStatus("! PNG 贴图压缩后仍超过 64KB，请降到 256px 以内", true);
+                        return;
+                    }
+                }
+                ObjImporter.Result check = ObjImporter.importMesh(objText, png, targetLength, tintFromMaterial);
+                if (!check.ok()) {
+                    setStatus("! 导入失败：" + importErrorText(check.error()), true);
+                    return;
+                }
+                String b64 = png == null ? "" : java.util.Base64.getEncoder().encodeToString(png);
+                sendOp("import_mesh", obj("partId", selectedId, "obj", objText, "pngBase64", b64,
+                        "targetLength", targetLength, "tintFromMaterial", tintFromMaterial), true);
+                setStatus("+ 已提交导入：" + fn + (png != null ? "（含内嵌贴图）" : "（无贴图，按材料染色）"), false);
+            } catch (Throwable t) {
+                setStatus("! 读取模型失败：" + t.getMessage(), true);
+            }
+        }
+
+        private static String importErrorText(String code) {
+            if (code == null) {
+                return "未知错误";
+            }
+            return switch (code) {
+                case "empty_obj" -> "OBJ 内容为空或没有可用的面";
+                case "obj_too_large" -> "OBJ 文件过大";
+                case "bad_vertex", "bad_uv", "bad_face_index", "bad_uv_index" -> "OBJ 顶点/UV/面索引格式错误";
+                case "face_too_few_vertices" -> "面顶点数不足 3";
+                case "too_many_vertices" -> "顶点数超过上限 " + PartMeshData.MAX_VERTICES;
+                case "too_many_faces" -> "面数超过上限 " + PartMeshData.MAX_FACES;
+                case "degenerate_mesh" -> "模型退化（没有有效面积的面）";
+                case "texture_not_png" -> "贴图不是有效 PNG";
+                case "texture_too_large" -> "PNG 超过 64KB";
+                case "texture_dimensions" -> "PNG 尺寸超过 256×256";
+                case "texture_invalid" -> "PNG 头信息无效";
+                case "mesh_too_large" -> "模型尺寸超出范围";
+                case "invalid_mesh" -> "生成的网格未通过校验";
+                default -> code;
+            };
+        }
+
         private void openNewBlueprintDialog() {
             FittedDialog d = baseDialog("新建蓝图", 260f);
             UIElement box = column(4f);
@@ -4969,6 +5716,62 @@ public final class ClientWorkbenchUI {
             d.show(root);
         }
 
+        /** docs/60 M2（修订）：组装阶段选择本次锻造的剑胚（写入会话，不写入蓝图；同一蓝图可换不同剑胚）。 */
+        private void openBaseDialog() {
+            WorkbenchSession ws = workbench == null ? null : workbench.session();
+            if (ws == null) {
+                return;
+            }
+            ResourceLocation type = ws.weaponType();
+            List<Map.Entry<ResourceLocation, com.morrow.glorymod.config.data.WeaponBaseDef>> bases =
+                    com.morrow.glorymod.blueprint.WeaponBaseRules.availableFor(type);
+            var curBase = com.morrow.glorymod.blueprint.WeaponBaseRules.resolveSelected(ws.baseId(), type);
+            FittedDialog d = baseDialog("选择剑胚", 340f);
+            UIElement box = column(4f);
+            box.layout(l -> l.flexShrink(0f));
+            box.addChild(fixedLabel("当前：" + (curBase == null ? "无（不使用剑胚）" : curBase.displayName()), 12f, COL_TEXT));
+            box.addChild(wrapLabel("剑胚只在锻造结算时生效：底料计入属性并正常消耗材料，另带工艺系数；不写入蓝图，同一蓝图可换不同剑胚反复锻造。", COL_DIM));
+
+            java.util.function.BiConsumer<String, String> addOption = (label, baseId) -> {
+                Button btn = new Button();
+                styleContainedButton(btn, 8.5f);
+                btn.setText(Component.literal(label));
+                btn.layout(l -> {
+                    l.widthPercent(100);
+                    l.height(19f);
+                    l.minWidth(0f);
+                    l.flexShrink(0f);
+                });
+                btn.setOnClick(e -> {
+                    sendOp("set_base", obj("baseId", baseId), false);
+                    d.close();
+                });
+                box.addChild(btn);
+            };
+            addOption.accept((curBase == null ? "✓ " : "") + "无剑胚（无底料 / 无工艺加成）", "");
+            for (var e : bases) {
+                var def = e.getValue();
+                double eff = com.morrow.glorymod.blueprint.WeaponBaseRules.clampEfficiency(def.efficiency());
+                int baseMb = 0;
+                for (var f : def.baseFills()) {
+                    if (f != null && f.volumeMb() > 0) baseMb += f.volumeMb();
+                }
+                int extra = com.morrow.glorymod.blueprint.WeaponBaseRules.clampExtraBudget(def.extraBudgetMb());
+                String label = (curBase == def ? "✓ " : "") + def.displayName()
+                        + "  工艺+" + Math.round((eff - 1.0) * 100) + "%"
+                        + "  底料" + baseMb + "mb"
+                        + "  额外预算" + extra + "mb";
+                addOption.accept(label, e.getKey().toString());
+            }
+            if (bases.isEmpty()) {
+                box.addChild(wrapLabel("当前武器类型暂无可用剑胚（可在数据包 glory/weapon_bases 添加）。", COL_DIM));
+            }
+            d.addContent(box);
+            d.setBodyHeight(64f + (bases.size() + 1) * 22f + (bases.isEmpty() ? 20f : 0f));
+            addSingleCloseButton(d, "关闭");
+            d.show(root);
+        }
+
         private void openRenameBlueprintDialog() {
             Blueprint bp = currentBlueprint();
             String initial = bp != null ? bp.manifest().name() : "蓝图";
@@ -4987,9 +5790,10 @@ public final class ClientWorkbenchUI {
             java.util.LinkedHashSet<String> order = new java.util.LinkedHashSet<>();
             if (wt != null) {
                 order.addAll(wt.effectiveCoreSlots());
-                // 第二个部件优先握柄（浮空基准/手持锚点），再分配其余槽位
+                // 第二个部件优先握柄（浮空基准/手持锚点），再分配其余槽位（刀鞘排最后，避免默认新建自动成鞘）
                 order.add("grip");
                 order.addAll(wt.effectiveSlots());
+                order.add("sheath");
             }
             if (order.isEmpty()) {
                 order.addAll(List.of("blade", "grip"));
@@ -5023,6 +5827,7 @@ public final class ClientWorkbenchUI {
                 order.addAll(wt.effectiveCoreSlots());
                 order.add("grip");
                 order.addAll(wt.effectiveSlots());
+                order.add("sheath");
             } else {
                 order.addAll(List.of("blade", "grip"));
             }
@@ -7673,10 +8478,14 @@ public final class ClientWorkbenchUI {
             box.addChild(rowB);
             UIElement rowC = row(22f, 4f);
             rowC.addChildren(
+                    flexButton("改形 · 外形微调", 100f, () -> CraftScreen.open("reshape", selectedId, "")),
+                    flexButton("修复 · 查看用料", 100f, () -> CraftScreen.open("repair", selectedId, "")));
+            box.addChild(rowC);
+            UIElement rowD = row(22f, 4f);
+            rowD.addChildren(
                     flexButton("切换铭文光效", 100f, () -> CraftScreen.toggle("glow", selectedId)),
                     flexButton("切换宝石光效", 100f, () -> CraftScreen.toggle("sparkle", selectedId)));
-            box.addChild(rowC);
-            box.addChild(actionButton("修复 · 查看用料", false, () -> CraftScreen.open("repair", selectedId, "")));
+            box.addChild(rowD);
 
             box.addChild(sectionTitle("宝石"));
             refineGemCapLabel = fixedLabel("宝石孔 - / -", 13f, COL_DIM);
@@ -7818,7 +8627,8 @@ public final class ClientWorkbenchUI {
             box.layout(l -> l.widthPercent(100f).minWidth(0f));
             box.addChild(fixedLabel("流程", 14f, COL_ACCENT));
             box.addChild(fixedLabel("· 左侧选部件；成品预览按 进攻 / 生存 / 机动 显示属性与最近变化。", 14f, COL_TEXT));
-            box.addChild(fixedLabel("· 加工入口：打磨·去疵 / 铭文·灵纹槽 / 宝石·嵌灵位 / 更换部件材料。", 14f, COL_TEXT));
+            box.addChild(fixedLabel("· 加工入口：打磨·去疵 / 铭文·灵纹槽 / 宝石·嵌灵位 / 更换部件材料 / 改形·外形微调。", 14f, COL_TEXT));
+            box.addChild(fixedLabel("· 改形为同拓扑微调（长/宽/厚 75%~125%、锥度），铭文/宝石不会错位，放大按体积补料。", 14f, COL_TEXT));
             box.addChild(fixedLabel("· 更换材料、镶嵌宝石前可先预览消耗与属性变化。", 14f, COL_TEXT));
             box.addChild(fixedLabel("· 中间预览下方「打磨 / 灵纹槽 / 嵌灵位」可直接点击进入编辑页。", 14f, COL_TEXT));
             box.addChild(fixedLabel("· 切换铭文/宝石光效只改变显示，不影响属性；修复可查看用料清单。", 14f, COL_TEXT));
@@ -7869,9 +8679,11 @@ public final class ClientWorkbenchUI {
             AssemblyProgress prog = stack.get(ModDataComponents.ASSEMBLY_PROGRESS.get());
             var ws = stack.get(ModDataComponents.WEAPON_STATS.get());
             String ins = stack.get(ModDataComponents.WEAPON_INSCRIPTION.get());
+            var meshes = stack.get(ModDataComponents.WEAPON_MESHES.get());
             return (staged() ? "staged" : "held") + ":"
                     + (prog != null ? prog.revision() + ":" + prog.parts().hashCode() : "noprog") + ":"
                     + (ins == null ? "" : ins) + ":" + stack.getDamageValue() + ":"
+                    + (meshes != null ? meshes.hashCode() : 0) + ":"
                     + (ws != null ? ws.hashCode() : 0) + ":" + (selectedId == null ? "" : selectedId);
         }
 
@@ -8702,7 +9514,7 @@ public final class ClientWorkbenchUI {
 
         private void updateCostPreview(WorkbenchSession ws) {
             try {
-                Map<ResourceLocation, Integer> cost = MaterialCostCalculator.compute(ws.parts(), GloryData::material);
+                Map<ResourceLocation, Integer> cost = MaterialCostCalculator.compute(effectivePartsFor(ws), GloryData::material);
                 if (cost.isEmpty()) {
                     costPreviewLabel.setText(Component.literal("所需材料  未设定"));
                     costPreviewLabel.textStyle(t -> t.textColor(COL_DIM));

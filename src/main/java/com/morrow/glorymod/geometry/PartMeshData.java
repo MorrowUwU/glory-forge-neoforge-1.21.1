@@ -20,12 +20,23 @@ public record PartMeshData(
         Map<String, MeshGroup> groups,
         String binding,
         Map<String, UvSet> uvSets,
-        String activeUvSet
+        String activeUvSet,
+        Map<String, String> textures
 ) {
 
-    public static final int MAX_VERTICES = 512;
-    public static final int MAX_FACES = 1024;
+    public static final int MAX_VERTICES = 2048;
+    public static final int MAX_FACES = 2048;
     public static final float MAX_COORD = 16f;
+    /** 单张内嵌贴图（base64 前原始 PNG 字节）上限（docs/60 M6）。 */
+    public static final int MAX_TEXTURE_BYTES = 64 * 1024;
+    /** 单个网格内嵌贴图总量上限。 */
+    public static final int MAX_TOTAL_TEXTURE_BYTES = 512 * 1024;
+
+    /** 兼容旧 6 参构造（无内嵌贴图）。 */
+    public PartMeshData(List<float[]> vertices, List<MeshFace> faces, Map<String, MeshGroup> groups,
+                        String binding, Map<String, UvSet> uvSets, String activeUvSet) {
+        this(vertices, faces, groups, binding, uvSets, activeUvSet, Map.of());
+    }
 
     public PartMeshData {
         List<float[]> vCopy = new ArrayList<>(vertices.size());
@@ -38,16 +49,62 @@ public record PartMeshData(
         binding = binding == null || binding.isBlank() ? "from_fills" : binding;
         uvSets = Map.copyOf(uvSets);
         activeUvSet = activeUvSet == null || activeUvSet.isBlank() ? "default" : activeUvSet;
+        textures = textures == null ? Map.of() : Map.copyOf(textures);
     }
 
-    public record MeshFace(List<Integer> indices, String group, int uvFace) {
+    /**
+     * 网格面：cornerUvs 非空时与 indices 等长，表示逐角 uv（外部导入 OBJ 的 vt）；为 null 时沿用
+     * 现有 {@code uvFace → UvSet.rect + rot} 材料图集模式（旧 JSON 完全兼容）。
+     */
+    public record MeshFace(List<Integer> indices, String group, int uvFace, List<float[]> cornerUvs) {
         public MeshFace {
             indices = List.copyOf(indices);
             group = group == null || group.isBlank() ? "body" : group;
+            if (cornerUvs != null) {
+                if (cornerUvs.size() != indices.size()) {
+                    cornerUvs = null;
+                } else {
+                    List<float[]> copy = new ArrayList<>(cornerUvs.size());
+                    boolean valid = true;
+                    for (float[] uv : cornerUvs) {
+                        if (uv == null || uv.length < 2 || !Float.isFinite(uv[0]) || !Float.isFinite(uv[1])) {
+                            valid = false;
+                            break;
+                        }
+                        copy.add(new float[]{uv[0], uv[1]});
+                    }
+                    cornerUvs = valid ? List.copyOf(copy) : null;
+                }
+            }
+        }
+
+        /** 兼容旧 3 参构造（无逐角 uv）。 */
+        public MeshFace(List<Integer> indices, String group, int uvFace) {
+            this(indices, group, uvFace, null);
+        }
+
+        public boolean hasCornerUvs() {
+            return cornerUvs != null && cornerUvs.size() == indices.size() && !cornerUvs.isEmpty();
+        }
+
+        public MeshFace withGroup(String newGroup) {
+            return new MeshFace(indices, newGroup, uvFace, cornerUvs);
+        }
+
+        public MeshFace withUvFace(int newUvFace) {
+            return new MeshFace(indices, group, newUvFace, cornerUvs);
         }
     }
 
-    public record MeshGroup(List<Float> tint, String renderLayer) {
+    /**
+     * 材质组外观策略（docs/60 M6）：
+     * <ul>
+     *   <li>{@code texture} 为空 = 材料染色（现状）；</li>
+     *   <li>{@code texture} 非空 + {@code tintFromMaterial=true} = 自带贴图 + 材料色调乘色（默认导入策略）；</li>
+     *   <li>{@code texture} 非空 + {@code tintFromMaterial=false} = 仅自带贴图（换材只改数值）。</li>
+     * </ul>
+     */
+    public record MeshGroup(List<Float> tint, String renderLayer, String texture, boolean tintFromMaterial) {
         public MeshGroup {
             if (tint == null || tint.size() != 4) {
                 tint = List.of(1f, 1f, 1f, 1f);
@@ -55,6 +112,16 @@ public record PartMeshData(
                 tint = List.copyOf(tint);
             }
             renderLayer = renderLayer == null || renderLayer.isBlank() ? "solid" : renderLayer;
+            texture = texture == null ? "" : texture.trim();
+        }
+
+        /** 兼容旧 2 参构造（材料染色外观）。 */
+        public MeshGroup(List<Float> tint, String renderLayer) {
+            this(tint, renderLayer, "", true);
+        }
+
+        public boolean hasEmbeddedTexture() {
+            return !texture.isEmpty();
         }
 
         public static final MeshGroup DEFAULT = new MeshGroup(List.of(1f, 1f, 1f, 1f), "solid");
@@ -133,19 +200,23 @@ public record PartMeshData(
     }
 
     public PartMeshData withVertices(List<float[]> newVertices) {
-        return new PartMeshData(newVertices, faces, groups, binding, uvSets, activeUvSet);
+        return new PartMeshData(newVertices, faces, groups, binding, uvSets, activeUvSet, textures);
     }
 
     public PartMeshData withFaces(List<MeshFace> newFaces) {
-        return new PartMeshData(vertices, newFaces, groups, binding, uvSets, activeUvSet);
+        return new PartMeshData(vertices, newFaces, groups, binding, uvSets, activeUvSet, textures);
     }
 
     public PartMeshData withGroups(Map<String, MeshGroup> newGroups) {
-        return new PartMeshData(vertices, faces, newGroups, binding, uvSets, activeUvSet);
+        return new PartMeshData(vertices, faces, newGroups, binding, uvSets, activeUvSet, textures);
     }
 
     public PartMeshData withUvSets(Map<String, UvSet> newUvSets, String newActiveSet) {
-        return new PartMeshData(vertices, faces, groups, binding, newUvSets, newActiveSet);
+        return new PartMeshData(vertices, faces, groups, binding, newUvSets, newActiveSet, textures);
+    }
+
+    public PartMeshData withTextures(Map<String, String> newTextures) {
+        return new PartMeshData(vertices, faces, groups, binding, uvSets, activeUvSet, newTextures);
     }
 
     /** 标准方块几何：8 顶点、6 四边形面（默认 uvFace = 0..5），默认 UV 集含 6 个十字排布 UV 格。 */

@@ -23,5 +23,6 @@ public enum BlueprintError {
     INVALID_BUDGET,
     INVALID_TRANSFORM,
     INVALID_LINK,
-    INVALID_FORM
+    INVALID_FORM,
+    INVALID_DUAL
 }

@@ -21,6 +21,8 @@ public final class WeaponToolComponents {
         if (stack == null || stats == null) {
             return;
         }
+        // docs/60 M5：双持生效态下属性修饰符统一加攻速加成（不改变 WEAPON_STATS 本体）
+        stats = DualWield.effectiveStats(stack, stats);
         WeaponTypeDef def = GloryData.weaponType(stats.weaponType());
         if (def == null) {
             def = new WeaponTypeDef("", List.of(), Map.of(), stats.abilities(),

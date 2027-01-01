@@ -45,7 +45,7 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
 
     private static final long SWITCH_DURATION_MS = 450L;
 
-    private static final class CachedMesh {
+    static final class CachedMesh {
         final PartMeshData data;
         final BakedPartMesh baked;
 
@@ -66,7 +66,7 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
         }
     }
 
-    private final Map<String, CachedMesh> meshCache = new LinkedHashMap<>(32, 0.75f, true) {
+    private static final Map<String, CachedMesh> meshCache = new LinkedHashMap<>(32, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, CachedMesh> eldest) {
             return size() > 128;
@@ -102,7 +102,27 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
         boolean isGui = transformType == ItemDisplayContext.GUI;
 
         List<PartState> parts = progress.parts();
+        // docs/60 M4：手持/第一人称隐藏刀鞘部件（刀出鞘）；GUI 图标显示含鞘全貌
+        boolean showSheath = transformType == ItemDisplayContext.GUI;
+        List<PartState> drawParts = showSheath ? parts : parts.stream()
+                .filter(p -> !com.morrow.glorymod.material.SlotRoles.isSheath(p)).toList();
         WeaponForms forms = stack.get(ModDataComponents.WEAPON_FORMS.get());
+        // docs/60 M5：双持生效且当前为主手上下文时只画右手组（左手组由 DualWieldRenderer 按左锚点/左手姿态单独绘制）
+        com.morrow.glorymod.weapon.DualWield dualForRender = forms != null && forms.currentForm() != null
+                ? forms.currentForm().dual().orElse(null) : null;
+        boolean rightHandCtx = transformType == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND
+                || transformType == ItemDisplayContext.FIRST_PERSON_RIGHT_HAND;
+        if (dualForRender != null && rightHandCtx) {
+            net.minecraft.client.player.LocalPlayer local = Minecraft.getInstance().player;
+            boolean localMain = local != null && com.morrow.glorymod.weapon.DualWield.isMainHandStack(local, stack);
+            boolean dualActive = localMain
+                    ? com.morrow.glorymod.weapon.DualWield.isActive(local, stack)
+                    : local == null || local.getOffhandItem().isEmpty();
+            if (dualActive) {
+                java.util.Set<String> leftIds = dualForRender.offhandSet();
+                drawParts = drawParts.stream().filter(p -> !leftIds.contains(p.partId())).toList();
+            }
+        }
         // 原始基础姿态表：来自 WEAPON_FORMS.forms[0]（切换提交改写 ASSEMBLY_PROGRESS.parts 时也不会变化），
         // 保证 uniformScale / 基础锚点在任何形态、任何提交时刻都恒定。
         Map<String, TransformData> baseMap = forms != null ? forms.basePartTransforms(parts) : fallbackBaseMap(parts);
@@ -112,7 +132,7 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
         // 1) 解析每部件网格缓存与包围盒
         Map<String, CachedMesh> partMeshes = new HashMap<>();
         Map<String, float[]> localBounds = new HashMap<>();
-        for (PartState p : parts) {
+        for (PartState p : drawParts) {
             CachedMesh cm = cachedMesh(p, wm);
             if (cm != null) {
                 partMeshes.put(p.partId(), cm);
@@ -123,7 +143,7 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
         }
 
         // 2) 锚点变换的逆矩阵：把握持部件原点与朝向对齐到物品空间；再叠加上手部握点姿态偏移的逆矩阵（调整手持姿势同步到成品）
-        String anchorId = resolveAnchorId(parts, wm.handAnchorPartId());
+        String anchorId = resolveAnchorId(drawParts, wm.handAnchorPartId());
         TransformData anchorTf = interpolated.getOrDefault(anchorId, baseMap.getOrDefault(anchorId, TransformData.IDENTITY));
         TransformData ho = wm.handPoseOffset();
         Quaternionf hoq = new Quaternionf(ho.qx(), ho.qy(), ho.qz(), ho.qw()).normalize();
@@ -136,7 +156,7 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
         float bMaxX = -Float.MAX_VALUE, bMaxY = -Float.MAX_VALUE, bMaxZ = -Float.MAX_VALUE;
         float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, minZ = Float.MAX_VALUE;
         float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
-        for (PartState p : parts) {
+        for (PartState p : drawParts) {
             float[] b = localBounds.get(p.partId());
             TransformData tf = interpolated.getOrDefault(p.partId(), baseMap.getOrDefault(p.partId(), p.transform()));
             Matrix4f local = new Matrix4f(anchorInv).mul(toMatrix(tf));
@@ -188,28 +208,8 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
         }
         poseStack.mulPose(root);
 
-        for (PartState part : parts) {
-            TransformData tf = interpolated.getOrDefault(part.partId(), part.transform());
-            poseStack.pushPose();
-            poseStack.mulPose(toMatrix(tf));
-            CachedMesh cm = partMeshes.get(part.partId());
-            if (cm != null) {
-                Map<String, PartMaterialResolver.PartLook> looks =
-                        PartMaterialResolver.forItem(part.fills(), wm, cm.data);
-                PartMeshRenderer.drawMesh(poseStack, bufferSource, cm.baked, looks, packedLight,
-                        packedOverlay, part.finish().glow() && part.finish().runeCount() > 0);
-                PartMeshRenderer.stickers(poseStack,bufferSource,cm.data,part,packedLight);
-                PartMeshRenderer.gemLayer(poseStack,bufferSource,cm.data,part,packedLight);
-                PartMeshRenderer.runeLayer(poseStack,bufferSource,cm.data,part,packedLight);
-                PartMeshRenderer.glossLayer(poseStack,bufferSource,cm.data,part,packedLight);
-            } else {
-                float[] b = localBounds.get(part.partId());
-                PartMaterialResolver.PartLook look = PartMaterialResolver.singleLook(part.fills(), null, "solid");
-                PartMeshRenderer.drawTexturedCube(poseStack, bufferSource,
-                        b[3] - b[0], b[4] - b[1], b[5] - b[2], look, packedLight, stack.hasFoil());
-            }
-            poseStack.popPose();
-        }
+        drawParts(poseStack, bufferSource, drawParts, partMeshes, localBounds, interpolated, wm,
+                packedLight, packedOverlay, stack.hasFoil());
         poseStack.popPose();
 
         if (isGui) {
@@ -223,6 +223,194 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
         this.currentItemStack = null;
     }
 
+
+    /** 绘制部件列表（docs/60 M4 公共底座：手持/GUI 与入鞘腰间渲染共用同一套网格缓存与贴花层）。 */
+    static void drawParts(PoseStack poseStack, MultiBufferSource bufferSource, List<PartState> parts,
+                          Map<String, CachedMesh> partMeshes, Map<String, float[]> localBounds,
+                          Map<String, TransformData> transforms, WeaponMeshes wm,
+                          int packedLight, int packedOverlay, boolean foil) {
+        for (PartState part : parts) {
+            TransformData tf = transforms.getOrDefault(part.partId(), part.transform());
+            poseStack.pushPose();
+            poseStack.mulPose(toMatrix(tf));
+            CachedMesh cm = partMeshes.get(part.partId());
+            if (cm != null) {
+                Map<String, PartMaterialResolver.PartLook> looks =
+                        PartMaterialResolver.forItem(part.fills(), wm, cm.data);
+                PartMeshRenderer.drawMesh(poseStack, bufferSource, cm.baked, looks, packedLight,
+                        packedOverlay, part.finish().glow() && part.finish().runeCount() > 0);
+                PartMeshRenderer.stickers(poseStack, bufferSource, cm.data, part, packedLight);
+                PartMeshRenderer.gemLayer(poseStack, bufferSource, cm.data, part, packedLight);
+                PartMeshRenderer.runeLayer(poseStack, bufferSource, cm.data, part, packedLight);
+                PartMeshRenderer.glossLayer(poseStack, bufferSource, cm.data, part, packedLight);
+            } else {
+                float[] b = localBounds.getOrDefault(part.partId(), fallbackBounds(part));
+                PartMaterialResolver.PartLook look = PartMaterialResolver.singleLook(part.fills(), null, "solid");
+                PartMeshRenderer.drawTexturedCube(poseStack, bufferSource,
+                        b[3] - b[0], b[4] - b[1], b[5] - b[2], look, packedLight, foil);
+            }
+            poseStack.popPose();
+        }
+    }
+
+    /**
+     * 入鞘态渲染（docs/60 M4）：在调用方已定位到「身体挂点局部空间」（Body 模型空间：+Y 向下、-Z 向前、+X 玩家左侧，
+     * 1 单位 = 1 格）后调用。绘制整把武器（含 sheath 部件）：先把武器空间归一到握持锚点与统一尺寸，
+     * 再按「武器竖直（+Y 向上）→ 身体模型（+Y 向下）绕 Z 旋转 180°」的基准，叠加 {@code stowed.transform} 相对姿态。
+     */
+    public static void renderStowed(PoseStack poseStack, MultiBufferSource bufferSource, ItemStack stack,
+                                    int packedLight, int packedOverlay) {
+        WeaponMeshes wm = stack.get(ModDataComponents.WEAPON_MESHES.get());
+        AssemblyProgress progress = stack.get(ModDataComponents.ASSEMBLY_PROGRESS.get());
+        com.morrow.glorymod.blueprint.BlueprintStowed stowed = stack.get(ModDataComponents.WEAPON_STOWED.get());
+        if (wm == null || wm.meshes().isEmpty() || progress == null || progress.parts().isEmpty() || stowed == null) {
+            return;
+        }
+        List<PartState> parts = progress.parts();
+        WeaponForms forms = stack.get(ModDataComponents.WEAPON_FORMS.get());
+        Map<String, TransformData> transforms = forms != null ? forms.basePartTransforms(parts) : fallbackBaseMap(parts);
+
+        Map<String, CachedMesh> partMeshes = new HashMap<>();
+        Map<String, float[]> localBounds = new HashMap<>();
+        for (PartState p : parts) {
+            CachedMesh cm = cachedMesh(p, wm);
+            if (cm != null) {
+                partMeshes.put(p.partId(), cm);
+                localBounds.put(p.partId(), cm.data.bounds());
+            } else {
+                localBounds.put(p.partId(), fallbackBounds(p));
+            }
+        }
+        String anchorId = resolveAnchorId(parts, wm.handAnchorPartId());
+        TransformData anchorTf = transforms.getOrDefault(anchorId, TransformData.IDENTITY);
+        TransformData ho = wm.handPoseOffset();
+        Quaternionf hoq = new Quaternionf(ho.qx(), ho.qy(), ho.qz(), ho.qw()).normalize();
+        Matrix4f handOffsetInv = new Matrix4f().translate(ho.px(), ho.py(), ho.pz()).rotate(hoq).invert();
+        Matrix4f anchorInv = new Matrix4f(handOffsetInv).mul(new Matrix4f(toMatrix(anchorTf)).invert());
+
+        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, minZ = Float.MAX_VALUE;
+        float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
+        for (PartState p : parts) {
+            float[] b = localBounds.get(p.partId());
+            Matrix4f local = new Matrix4f(anchorInv).mul(toMatrix(transforms.getOrDefault(p.partId(), p.transform())));
+            for (int cx = 0; cx < 2; cx++) {
+                for (int cy = 0; cy < 2; cy++) {
+                    for (int cz = 0; cz < 2; cz++) {
+                        Vector3f v = new Vector3f(cx == 0 ? b[0] : b[3], cy == 0 ? b[1] : b[4], cz == 0 ? b[2] : b[5]);
+                        local.transformPosition(v);
+                        minX = Math.min(minX, v.x);
+                        minY = Math.min(minY, v.y);
+                        minZ = Math.min(minZ, v.z);
+                        maxX = Math.max(maxX, v.x);
+                        maxY = Math.max(maxY, v.y);
+                        maxZ = Math.max(maxZ, v.z);
+                    }
+                }
+            }
+        }
+        float span = Math.max(0.001f, Math.max(maxX - minX, Math.max(maxY - minY, maxZ - minZ)));
+        float uniformScale = Math.max(0.02f, Math.min(8f, 1.05f / span));
+        // 以包围盒中心为锚点，让挂点变换围绕武器中部摆动（更符合腰间/背后佩戴的直觉）
+        Matrix4f root = new Matrix4f();
+        root.translate(-(minX + maxX) * 0.5f, -(minY + maxY) * 0.5f, -(minZ + maxZ) * 0.5f);
+        root.scale(uniformScale);
+        root.mul(anchorInv);
+
+        Matrix4f pose = toMatrix(stowed.transform());
+        pose.mul(new Matrix4f().rotate(new Quaternionf().rotationZ((float) Math.PI)));
+        pose.mul(root);
+        poseStack.pushPose();
+        poseStack.mulPose(pose);
+        drawParts(poseStack, bufferSource, parts, partMeshes, localBounds, transforms, wm,
+                packedLight, packedOverlay, stack.hasFoil());
+        poseStack.popPose();
+    }
+
+    /**
+     * 双持左手组渲染（docs/60 M5）：只画当前形态左手组部件，以 {@code offhandAnchorPartId} 为锚点、
+     * {@code offhandPoseOffset} 为握姿偏移对齐到方格原点（调用方已定位到左手握持空间）。不做镜像/复制，
+     * 左手就是蓝图里拆出来的那一组部件。
+     */
+    public static void renderDualLeftHand(PoseStack poseStack, MultiBufferSource bufferSource, ItemStack stack,
+                                          int packedLight, int packedOverlay) {
+        WeaponMeshes wm = stack.get(ModDataComponents.WEAPON_MESHES.get());
+        AssemblyProgress progress = stack.get(ModDataComponents.ASSEMBLY_PROGRESS.get());
+        com.morrow.glorymod.weapon.DualWield dual = com.morrow.glorymod.weapon.DualWield.current(stack);
+        if (dual == null || wm == null || wm.meshes().isEmpty() || progress == null || progress.parts().isEmpty()) {
+            return;
+        }
+        List<PartState> leftParts = dual.leftParts(progress.parts());
+        if (leftParts.isEmpty()) {
+            return;
+        }
+        WeaponForms forms = stack.get(ModDataComponents.WEAPON_FORMS.get());
+        Map<String, TransformData> baseMap = forms != null ? forms.basePartTransforms(progress.parts()) : fallbackBaseMap(progress.parts());
+        Map<String, TransformData> target = targetTransforms(progress.parts(), forms, baseMap);
+
+        Map<String, CachedMesh> partMeshes = new HashMap<>();
+        Map<String, float[]> localBounds = new HashMap<>();
+        for (PartState p : leftParts) {
+            CachedMesh cm = cachedMesh(p, wm);
+            if (cm != null) {
+                partMeshes.put(p.partId(), cm);
+                localBounds.put(p.partId(), cm.data.bounds());
+            } else {
+                localBounds.put(p.partId(), fallbackBounds(p));
+            }
+        }
+        String anchorId = dual.offhandAnchorPartId();
+        boolean anchorInLeft = false;
+        for (PartState lp : leftParts) {
+            if (lp.partId().equals(anchorId)) {
+                anchorInLeft = true;
+                break;
+            }
+        }
+        if (!anchorInLeft) {
+            anchorId = resolveAnchorId(leftParts, "");
+        }
+        TransformData anchorTf = target.getOrDefault(anchorId, baseMap.getOrDefault(anchorId, TransformData.IDENTITY));
+        TransformData ho = dual.offhandPoseOffset();
+        Quaternionf hoq = new Quaternionf(ho.qx(), ho.qy(), ho.qz(), ho.qw()).normalize();
+        Matrix4f handOffsetInv = new Matrix4f().translate(ho.px(), ho.py(), ho.pz()).rotate(hoq).invert();
+        Matrix4f anchorInv = new Matrix4f(handOffsetInv).mul(new Matrix4f(toMatrix(anchorTf)).invert());
+
+        // 缩放基准按左手组自身基础姿态（与主手同样算法，切换形态不改变左手的整体缩放）
+        TransformData baseAnchorTf = baseMap.getOrDefault(anchorId, TransformData.IDENTITY);
+        Matrix4f baseAnchorInv = new Matrix4f(toMatrix(baseAnchorTf)).invert();
+        float bMinX = Float.MAX_VALUE, bMinY = Float.MAX_VALUE, bMinZ = Float.MAX_VALUE;
+        float bMaxX = -Float.MAX_VALUE, bMaxY = -Float.MAX_VALUE, bMaxZ = -Float.MAX_VALUE;
+        for (PartState p : leftParts) {
+            float[] b = localBounds.get(p.partId());
+            TransformData btf = baseMap.getOrDefault(p.partId(), p.transform());
+            Matrix4f baseLocal = new Matrix4f(baseAnchorInv).mul(toMatrix(btf));
+            for (int cx = 0; cx < 2; cx++) {
+                for (int cy = 0; cy < 2; cy++) {
+                    for (int cz = 0; cz < 2; cz++) {
+                        Vector3f bv = new Vector3f(cx == 0 ? b[0] : b[3], cy == 0 ? b[1] : b[4], cz == 0 ? b[2] : b[5]);
+                        baseLocal.transformPosition(bv);
+                        bMinX = Math.min(bMinX, bv.x);
+                        bMaxX = Math.max(bMaxX, bv.x);
+                        bMinY = Math.min(bMinY, bv.y);
+                        bMaxY = Math.max(bMaxY, bv.y);
+                        bMinZ = Math.min(bMinZ, bv.z);
+                        bMaxZ = Math.max(bMaxZ, bv.z);
+                    }
+                }
+            }
+        }
+        float baseSpan = Math.max(0.001f, Math.max(bMaxX - bMinX, Math.max(bMaxY - bMinY, bMaxZ - bMinZ)));
+        float uniformScale = Math.max(0.02f, Math.min(8f, 1.05f / baseSpan));
+        Matrix4f root = new Matrix4f();
+        root.scale(uniformScale);
+        root.mul(anchorInv);
+
+        poseStack.pushPose();
+        poseStack.mulPose(root);
+        drawParts(poseStack, bufferSource, leftParts, partMeshes, localBounds, target, wm,
+                packedLight, packedOverlay, stack.hasFoil());
+        poseStack.popPose();
+    }
 
     /** 第三人称手持（非第一人称）针对弓/弩/三叉戟的杆身轴向微调：模型柄部在根原点、杆身沿 +Y。 */
     private static void applyThirdPersonBehaviorPose(PoseStack poseStack, ItemStack stack, ItemDisplayContext context) {
@@ -254,7 +442,7 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
         }
     }
 
-    private CachedMesh cachedMesh(PartState part, WeaponMeshes wm) {
+    static CachedMesh cachedMesh(PartState part, WeaponMeshes wm) {
         String json = wm.meshes().get(part.meshId());
         if (json == null) {
             json = wm.meshes().get("meshes/" + part.partId() + ".json");

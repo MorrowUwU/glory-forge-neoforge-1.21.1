@@ -365,7 +365,7 @@ class CraftTrialTest {
                 }
                 assertEquals(n * n, qt, "every cell reachable from entrance");
 
-                // 传送阵（docs/60）：对数、端点位置、单向/锁定配置
+                // 传送阵（docs/67）：对数、端点位置、单向/锁定配置
                 int wantPairs = r.runePortalPairs[d];
                 assertEquals(wantPairs, t.portalCount(), "portal pair count follows difficulty");
                 check(t.portalOneWay != null && t.portalOneWay.length == wantPairs, "one-way flags match pair count");

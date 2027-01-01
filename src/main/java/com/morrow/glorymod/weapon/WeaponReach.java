@@ -123,6 +123,14 @@ public final class WeaponReach {
     /** 由蓝图网格计算当前形态攻击距离（组装时用）。 */
     public static double computeForBlueprint(Blueprint bp, List<PartState> parts,
                                              Map<String, TransformData> transforms, String anchorPartId) {
+        return computeForBlueprint(bp, parts, transforms, anchorPartId, null);
+    }
+
+    /** docs/60 M5：双持形态只按右手组模型长度计算（左手组不参与攻击距离），锚点也忽略左手组部件。 */
+    public static double computeForBlueprint(Blueprint bp, List<PartState> parts,
+                                             Map<String, TransformData> transforms, String anchorPartId,
+                                             DualWield dual) {
+        java.util.Set<String> excluded = dual == null ? java.util.Set.of() : dual.offhandSet();
         return computeReach(parts, transforms, anchorPartId, part -> {
             if (bp == null || part == null) {
                 return null;
@@ -132,11 +140,17 @@ public final class WeaponReach {
                 json = bp.meshes().get("meshes/" + part.partId() + ".json");
             }
             return json == null ? null : MeshJson.fromJson(json).orElse(null);
-        });
+        }, excluded);
     }
 
     /** 由成品物品内嵌的 WEAPON_MESHES 组件计算指定变换下的攻击距离（形态切换/精修时用）。 */
     public static double computeForStack(ItemStack stack, List<PartState> parts, Map<String, TransformData> transforms) {
+        return computeForStack(stack, parts, transforms, null);
+    }
+
+    /** docs/60 M5：双持形态只按右手组计算攻击距离。 */
+    public static double computeForStack(ItemStack stack, List<PartState> parts, Map<String, TransformData> transforms,
+                                         DualWield dual) {
         WeaponMeshes wm = stack == null ? null : stack.get(ModDataComponents.WEAPON_MESHES.get());
         String anchor = wm == null ? "" : wm.handAnchorPartId();
         return computeReach(parts, transforms, anchor, part -> {
@@ -155,16 +169,40 @@ public final class WeaponReach {
             } catch (RuntimeException e) {
                 return null;
             }
-        });
+        }, dual == null ? java.util.Set.of() : dual.offhandSet());
     }
 
     /** 核心计算：锚点网格中心为起点，到所有部件最远顶点的距离，保留一位小数。 */
     public static double computeReach(List<PartState> parts, Map<String, TransformData> transforms,
                                       String anchorPartId, Function<PartState, PartMeshData> meshProvider) {
+        return computeReach(parts, transforms, anchorPartId, meshProvider, java.util.Set.of());
+    }
+
+    /**
+     * 核心计算（可排除部件，docs/60 M5 双持左手组）：被排除部件不参与攻击距离，也不作为锚点候选；
+     * 若全部部件均被排除，回退为不排除（避免空集异常）。
+     */
+    public static double computeReach(List<PartState> parts, Map<String, TransformData> transforms,
+                                      String anchorPartId, Function<PartState, PartMeshData> meshProvider,
+                                      java.util.Set<String> excludedIds) {
         if (parts == null || parts.isEmpty()) {
             return 0.0;
         }
-        String anchorId = resolveAnchorId(parts, anchorPartId);
+        java.util.Set<String> excluded = excludedIds == null ? java.util.Set.of() : excludedIds;
+        if (!excluded.isEmpty()) {
+            List<PartState> remain = new java.util.ArrayList<>();
+            for (PartState p : parts) {
+                if (!excluded.contains(p.partId())) {
+                    remain.add(p);
+                }
+            }
+            if (remain.isEmpty()) {
+                excluded = java.util.Set.of();
+            } else {
+                parts = remain;
+            }
+        }
+        String anchorId = resolveAnchorId(parts, anchorPartId, excluded);
         PartState anchorPart = null;
         for (PartState p : parts) {
             if (p.partId().equals(anchorId)) {
@@ -178,6 +216,9 @@ public final class WeaponReach {
         Vector3f origin = anchorCenter(anchorPart, transforms, meshProvider);
         double maxDistSq = 0.0;
         for (PartState part : parts) {
+            if (excluded.contains(part.partId()) || com.morrow.glorymod.material.SlotRoles.isSheath(part)) {
+                continue;
+            }
             TransformData tf = transforms != null ? transforms.getOrDefault(part.partId(), part.transform()) : part.transform();
             PartMeshData mesh = meshProvider != null ? meshProvider.apply(part) : null;
             if (mesh != null && !mesh.vertices().isEmpty()) {
@@ -203,21 +244,33 @@ public final class WeaponReach {
 
     /** 锚点解析：声明的锚点部件优先，其次 grip / handle 槽位，最后首个部件。 */
     public static String resolveAnchorId(List<PartState> parts, String declared) {
+        return resolveAnchorId(parts, declared, java.util.Set.of());
+    }
+
+    /** 锚点解析（排除集合内部件不参与候选，docs/60 M5 双持左手组）。 */
+    public static String resolveAnchorId(List<PartState> parts, String declared, java.util.Set<String> excludedIds) {
         if (parts == null || parts.isEmpty()) {
             return "";
         }
-        if (declared != null && !declared.isEmpty()) {
+        java.util.Set<String> excluded = excludedIds == null ? java.util.Set.of() : excludedIds;
+        if (declared != null && !declared.isEmpty() && !excluded.contains(declared)) {
             for (PartState p : parts) {
-                if (declared.equals(p.partId())) {
+                if (declared.equals(p.partId()) && !com.morrow.glorymod.material.SlotRoles.isSheath(p)) {
                     return declared;
                 }
             }
         }
         for (String slot : new String[]{"grip", "handle"}) {
             for (PartState p : parts) {
-                if (slot.equals(p.slot())) {
+                if (!excluded.contains(p.partId()) && slot.equals(p.slot())
+                        && !com.morrow.glorymod.material.SlotRoles.isSheath(p)) {
                     return p.partId();
                 }
+            }
+        }
+        for (PartState p : parts) {
+            if (!excluded.contains(p.partId()) && !com.morrow.glorymod.material.SlotRoles.isSheath(p)) {
+                return p.partId();
             }
         }
         return parts.get(0).partId();

@@ -32,15 +32,27 @@ public final class FormRules {
             double nonPrimaryBonusMin,
             double nonPrimaryBonusMax,
             double speedPenaltyReductionMin,
-            double speedPenaltyReductionMax
+            double speedPenaltyReductionMax,
+            double dualSpeedBonus,
+            double dualSecondStrike
     ) {
         public static final double DEF_BONUS_MIN = 0.65;
         public static final double DEF_BONUS_MAX = 0.85;
         public static final double DEF_REDUCTION_MIN = 0.20;
         public static final double DEF_REDUCTION_MAX = 0.40;
+        public static final double DEF_DUAL_SPEED_BONUS = 0.20;
+        public static final double DEF_DUAL_SECOND_STRIKE = 0.35;
 
         public static final Params DEFAULT = new Params(
-                DEF_BONUS_MIN, DEF_BONUS_MAX, DEF_REDUCTION_MIN, DEF_REDUCTION_MAX);
+                DEF_BONUS_MIN, DEF_BONUS_MAX, DEF_REDUCTION_MIN, DEF_REDUCTION_MAX,
+                DEF_DUAL_SPEED_BONUS, DEF_DUAL_SECOND_STRIKE);
+
+        /** 兼容旧 4 参构造（双持参数用默认值）。 */
+        public Params(double nonPrimaryBonusMin, double nonPrimaryBonusMax,
+                      double speedPenaltyReductionMin, double speedPenaltyReductionMax) {
+            this(nonPrimaryBonusMin, nonPrimaryBonusMax, speedPenaltyReductionMin, speedPenaltyReductionMax,
+                    DEF_DUAL_SPEED_BONUS, DEF_DUAL_SECOND_STRIKE);
+        }
 
         public Params {
             nonPrimaryBonusMin = clamp(finiteOr(nonPrimaryBonusMin, DEF_BONUS_MIN), 0.0, 1.0);
@@ -57,6 +69,8 @@ public final class FormRules {
                 speedPenaltyReductionMin = speedPenaltyReductionMax;
                 speedPenaltyReductionMax = t;
             }
+            dualSpeedBonus = clamp(finiteOr(dualSpeedBonus, DEF_DUAL_SPEED_BONUS), -1.0, 4.0);
+            dualSecondStrike = clamp(finiteOr(dualSecondStrike, DEF_DUAL_SECOND_STRIKE), 0.0, 2.0);
         }
 
         private static double finiteOr(double v, double fallback) {

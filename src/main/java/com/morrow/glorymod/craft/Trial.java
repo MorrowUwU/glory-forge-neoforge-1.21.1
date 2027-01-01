@@ -26,6 +26,8 @@ public final class Trial {
     public transient boolean lastStepValid;
     /** 本次打磨是否投入了抛光粉（0/1）：把随机品质分布均值上调 polishPowderMeanBonus。 */
     public int polishCharm;
+    /** 改形参数（kind=reshape，docs/60 M3）：长(Y)/宽(X)/厚(Z) 缩放与沿最长轴的锥度。 */
+    public float sx=1f, sy=1f, sz=1f, taper=0f;
     /** 铭文「一笔刻符」（docs/59）：cols=刻盘边长（n×n），par=标准步数（生成见证路线长度-1），goal=终点格下标，
      *  trail[0..trailLen-1]=当前已刻路径（回刀会弹出末格）。 */
     public int cols, par, goal, trailLen;
@@ -36,7 +38,7 @@ public final class Trial {
     public int[] grid;
     /** 灵纹迷宫墙位掩码：walls[cell] 的 bit d（1<<d, 0=N,1=E,2=S,3=W）为 1 表示该方向有墙；仅 rune 试炼使用。 */
     public int[] walls=new int[0];
-    /** 灵纹迷宫传送阵（docs/60）：portals[2p]=A 端、portals[2p+1]=B 端（格下标）；portalOneWay[p]=true 时只在 A 端触发（A→B）； */
+    /** 灵纹迷宫传送阵（docs/67）：portals[2p]=A 端、portals[2p+1]=B 端（格下标）；portalOneWay[p]=true 时只在 A 端触发（A→B）； */
     public int[] portals=new int[0];
     public boolean[] portalOneWay=new boolean[0];
     /** true 时符眼全部点亮前传送阵不激活（踩上去按普通地板处理，且照常刻入路径）。 */
@@ -60,11 +62,11 @@ public final class Trial {
         if(kind.equals("rune")) carve(r);
     }
 
-    // ---------- 铭文 · 灵纹迷宫（docs/59 v2 + docs/60 传送阵） ----------
+    // ---------- 铭文 · 灵纹迷宫（docs/59 v2 + docs/67 传送阵） ----------
     // 每格四面墙位掩码：bit d（1<<d）为 1 表示方向 d 有墙，方向 0=北,1=东,2=南,3=西。
     // grid 仍用：1=走道，2=起点（入口），3=终点（出口），4+k=第 k 个符眼；所有格都是可走格，通行只看墙。
     // 玩家从入口起笔，四方向走到相邻无墙格；按 1→2→… 顺序经过符眼，点全后走进出口收笔；旧痕不可再踩，踩回上一步=回刀。
-    // 传送阵（docs/60）：portals[2p]=A 端、portals[2p+1]=B 端；踩上即跨墙落到另一端，走进阵 1 步 + 传送 1 步，两端都刻入路径
+    // 传送阵（docs/67）：portals[2p]=A 端、portals[2p+1]=B 端；踩上即跨墙落到另一端，走进阵 1 步 + 传送 1 步，两端都刻入路径
     // （旧痕不可再入 → 每对天然一局一次）；单向对只在 A 端触发；portalLock 时符眼全亮前不激活；落点已是旧痕则不发动。
     private static final int OPEN=1, START=2, GOAL=3, EYE=4;
     private static final int WALL_E=1<<1, WALL_W=1<<3;
@@ -78,10 +80,10 @@ public final class Trial {
     private record Carved(int[] walls,int start,int goal,int[] path,int par,int[] portals,boolean[] oneWay,boolean lock,int[] eyeIdx){}
 
     /**
-     * 生成灵纹迷宫（docs/59 v2 + docs/60）：
+     * 生成灵纹迷宫（docs/59 v2 + docs/67）：
      * 1) 随机回溯（DFS）生成完美迷宫（n=9/11/13），按 runeBraid 比例编织死胡同形成回路；
      * 2) 入口在左边界随机行、出口在右边界随机行，边界留缺口；每个迷宫换最多 START_PAIRS 组起终点行；
-     * 3) 按难度放置传送阵（docs/60）：
+     * 3) 按难度放置传送阵（docs/67）：
      *    - 普通：1 对双向可选传送，放在见证路径外的支路口，par 仍为不传送的最短路；
      *    - 困难：1 对双向必经传送，放在见证路径上并跳过 [runePortalMinSkip, runePortalMaxSkip] 步，par=含传送最短路；
      *    - 极限：困难基础上再放 1 对单向诱饵（A→B，不在见证路径上），并锁定到符眼全部点亮后才激活；
@@ -542,7 +544,7 @@ public final class Trial {
                     feedback=fresh?"符眼 "+next+"/"+rows+" 点亮":"符眼 "+(k+1)+" 已点亮";
                     steps++; time=ms; return true;
                 }
-                // 传送阵（docs/60）：踩上 A/B 即跨墙落到另一端，跨墙步与传送各记 1 步，两端都刻入路径
+                // 传送阵（docs/67）：踩上 A/B 即跨墙落到另一端，跨墙步与传送各记 1 步，两端都刻入路径
                 int pair=portalPairOf(p);
                 if(pair>=0){
                     int pa=portals[pair*2], pb=portals[pair*2+1];
