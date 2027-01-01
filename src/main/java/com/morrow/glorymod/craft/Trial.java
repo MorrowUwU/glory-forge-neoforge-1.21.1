@@ -69,9 +69,10 @@ public final class Trial {
         Random rnd=new Random(seed^0x9E3779B97F4A7C15L);
         int[] ends=pickEnds(n,rnd);
         int[] path=null;
-        int lb=Math.abs(ends[0]%n-ends[1]%n)+Math.abs(ends[0]/n-ends[1]/n);
         for(int attempt=0;attempt<CARVE_ATTEMPTS && path==null;attempt++){
             if(attempt>0)ends=pickEnds(n,rnd);
+            // 起终点每次重选后都要重算曼哈顿距离：网格是二分图，路径步数必须与它同奇偶，否则必然搜不到
+            int lb=Math.abs(ends[0]%n-ends[1]%n)+Math.abs(ends[0]/n-ends[1]/n);
             int steps=Math.round(2.6f*n)+(attempt&1);
             if(((steps-lb)&1)!=0)steps++;
             steps=Math.max(lb,Math.min(n*n-1,steps));
@@ -279,6 +280,7 @@ private boolean seen(int cell){for(int i=0;i<trailLen;i++)if(trail[i]==cell)retu
             }
             case "rune" -> {
                 if(key<0||key>3)return false;
+                if(cols<=0||grid==null||grid.length!=cols*cols||trail==null||trail.length<cols*cols)return false;
                 if(steps>0 && ms-time<r.minStepMs)return false;
                 int c=position%cols+DX[key], rw=position/cols+DY[key];
                 if(c<0||rw<0||c>=cols||rw>=cols){errors++;feedback="刻歪 · 边界";steps++;time=ms;return true;}

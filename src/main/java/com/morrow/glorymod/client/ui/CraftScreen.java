@@ -104,8 +104,11 @@ public final class CraftScreen extends Screen {
     private String model = "";                                  // 玩家可选的宝石形状（GemStyleCatalog.SHAPES 中的模型名）
     private boolean draggingArt = false, draggingSticker = false, rotatingPreview = false;
     private int lastCell = -1;
-    private int heldLastMs = -1;                                // 铭文刻符按住方向键连续走的上次发键时刻
+    private int heldLastMs = -1;                                // 铭文刻符上次真正走步的时刻
     private int heldBlockedDir = -1;                            // 连走顶到墙/非法格的方向：松手或换向前不再连发（避免刻歪刷屏）
+    private int runeMaskPrev = -1;                              // 上一次 tick 轮询到的方向键按住位图（0..3 位；-1=尚未初始化）
+    private int runeActiveDir = -1;                             // 当前按住生效的方向（后按下的优先）
+    private int runeTapDir = -1;                                // 本 tick 前新按下的方向（keyPressed 只登记“新按下”，系统自动重复不入队）
     private double rotLastX, rotLastY;
     private float previewZoom = 1f;                             // 预览区滚轮缩放（1=适配边框）
     private ClientWorkbenchUI.CraftPartPreview preview;
@@ -234,30 +237,57 @@ public final class CraftScreen extends Screen {
         }
         if(t!=null && !t.done){
             if(t.kind.equals("forge")&&key==32)play(0);
-            if(t.kind.equals("rune")){int dir=switch(key){case 87,265->0;case 68,262->1;case 83,264->2;case 65,263->3;default->-1;};if(dir>=0){heldBlockedDir=-1;play(dir);heldLastMs=elapsed();}}
+            if(t.kind.equals("rune")){
+                int dir=switch(key){case 87,265->0;case 68,262->1;case 83,264->2;case 65,263->3;default->-1;};
+                // GLFW 的按键自动重复（action=2）也会进 keyPressed：只有「这个方向此前没按住」才算新按下，
+                // 否则按住 0.5 秒后系统重复会把 70ms 连走节流和顶墙停发全部绕过去。实际走步统一在 tick() 里做。
+                if(dir>=0 && (runeMaskPrev<0 || (runeMaskPrev&(1<<dir))==0) && runeActiveDir!=dir)runeTapDir=dir;
+            }
         }return true;
     }
-    /** 铭文刻符：按住方向键/WASD 每 70ms 连续走一格（单击仍由 keyPressed 立即响应）。 */
+    /** 铭文刻符自动连走间隔（毫秒）。 */
     private static final int RUNE_REPEAT_MS=70;
-    private int heldDir(){
+    /** 当前按住的方向位图：bit0=上，bit1=右，bit2=下，bit3=左。 */
+    private int runeMask(){
         long win=Minecraft.getInstance().getWindow().getWindow();
-        if(InputConstants.isKeyDown(win,87)||InputConstants.isKeyDown(win,265))return 0;
-        if(InputConstants.isKeyDown(win,68)||InputConstants.isKeyDown(win,262))return 1;
-        if(InputConstants.isKeyDown(win,83)||InputConstants.isKeyDown(win,264))return 2;
-        if(InputConstants.isKeyDown(win,65)||InputConstants.isKeyDown(win,263))return 3;
-        return -1;
+        int m=0;
+        if(InputConstants.isKeyDown(win,87)||InputConstants.isKeyDown(win,265))m|=1<<0;
+        if(InputConstants.isKeyDown(win,68)||InputConstants.isKeyDown(win,262))m|=1<<1;
+        if(InputConstants.isKeyDown(win,83)||InputConstants.isKeyDown(win,264))m|=1<<2;
+        if(InputConstants.isKeyDown(win,65)||InputConstants.isKeyDown(win,263))m|=1<<3;
+        return m;
+    }
+    private static int pickDir(int mask){for(int d=0;d<4;d++)if((mask&(1<<d))!=0)return d;return -1;}
+    private void resetRuneInput(){heldLastMs=-1;heldBlockedDir=-1;runeMaskPrev=-1;runeActiveDir=-1;runeTapDir=-1;}
+    /** 尝试朝 dir 走一格：同一方向顶到非法格后停发，直到松手或换方向；两次走步至少隔 RUNE_REPEAT_MS。 */
+    private void runeStep(int dir,int ms){
+        if(t==null||t.done||dir<0)return;
+        if(dir==heldBlockedDir)return;
+        if(heldLastMs>=0 && ms-heldLastMs<RUNE_REPEAT_MS)return;
+        int errBefore=t.errors;
+        play(dir);
+        heldLastMs=ms;
+        if(t.errors>errBefore)heldBlockedDir=dir;
     }
     @Override public void tick(){
         super.tick();
-        if(t==null||t.done||!t.kind.equals("rune")||editorMode()){heldLastMs=-1;heldBlockedDir=-1;return;}
-        int dir=heldDir();
-        if(dir<0){heldLastMs=-1;heldBlockedDir=-1;return;}
-        if(dir==heldBlockedDir)return;                          // 顶着墙/未轮到的符眼：不再每 70ms 记一次刻歪
+        if(t==null||t.done||!t.kind.equals("rune")||editorMode()){resetRuneInput();return;}
+        int mask=runeMask();
         int ms=elapsed();
-        if(heldLastMs>=0 && ms-heldLastMs<RUNE_REPEAT_MS)return;
-        int errBefore=t.errors;
-        play(dir);heldLastMs=ms;
-        if(t.errors>errBefore)heldBlockedDir=dir;
+        int tap=runeTapDir;runeTapDir=-1;
+        if(runeMaskPrev<0){ // 界面打开时已经按住的键不触发首步；但首 tick 前的新按键要正常响应
+            runeMaskPrev=mask;
+            if(tap>=0){runeActiveDir=tap;runeStep(tap,ms);}
+            return;
+        }
+        int newly=mask&~runeMaskPrev;
+        runeMaskPrev=mask;
+        if(tap>=0){runeActiveDir=tap;runeStep(tap,ms);return;}       // 新按下：下一 tick 立即响应（即使已松手）
+        if(newly!=0){int d=pickDir(newly);runeActiveDir=d;runeStep(d,ms);return;}
+        if(mask==0){heldLastMs=-1;heldBlockedDir=-1;runeActiveDir=-1;return;}
+        if(runeActiveDir<0)return;                                   // 未由一次新按下激活（如开界面时键已按住）：不自动走
+        if((mask&(1<<runeActiveDir))==0)runeActiveDir=pickDir(mask);  // 原方向已松开，切到仍按住的方向
+        runeStep(runeActiveDir,ms);
     }
     @Override public boolean mouseClicked(double a,double b,int button){
         if(button==0){

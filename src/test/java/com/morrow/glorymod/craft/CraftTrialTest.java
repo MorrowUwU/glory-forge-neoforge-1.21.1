@@ -225,24 +225,23 @@ class CraftTrialTest {
     @Test
     void runeEyesMustBeLitInOrderAndBeforeGoal() {
         Rules r = new Rules();
-        // 2×3：0=起点，1=符眼0，2=符眼1，3/4=走道，5=终点
-        int[] g = {2, 4, 5, 1, 1, 3};
-        Trial t = board(0, r, 3, 2, g);
+        // 3×3：0=起点，1=符眼1，2=符眼2，5=终点，其余走道
+        Trial t = board(0, r, 3, 2, new int[]{2, 4, 5, 1, 1, 3, 1, 1, 1});
         move(t, 2, r); // 0 -> 3
         move(t, 1, r); // 3 -> 4
         move(t, 1, r); // 4 -> 5（终点）：符眼未点全 → 刻歪、不进格
         check(t.errors == 1 && t.position == 4 && !t.done, "goal is blocked until every eye is lit");
-        move(t, 0, r); // 4 -> 1：符眼0 按序点亮
+        move(t, 0, r); // 4 -> 1：符眼1 按序点亮
         check(t.errors == 1 && t.position == 1 && t.next == 1, "first eye lights in order");
-        move(t, 1, r); // 1 -> 2：符眼1 点亮
+        move(t, 1, r); // 1 -> 2：符眼2 点亮
         check(t.next == 2, "second eye lights in order");
         move(t, 2, r); // 2 -> 5：点全后收笔
         check(t.done && t.errors == 1, "goal completes the carve once all eyes are lit");
 
-        Trial outOfOrder = board(0, r, 3, 2, g);
-        move(outOfOrder, 1, r); // 0 -> 1（符眼0）
-        outOfOrder.next = 0;    // 人为退回：此时 2 号格是符眼1，顺序不符
-        move(outOfOrder, 1, r);
+        // 3×3：起点(0)、走道(1)、符眼2(2) 相邻；未点符眼1 就踩符眼2 → 刻歪
+        Trial outOfOrder = board(0, r, 3, 2, new int[]{2, 1, 5, 1, 1, 1, 1, 1, 4});
+        move(outOfOrder, 1, r); // 0 -> 1
+        move(outOfOrder, 1, r); // 1 -> 2：符眼2 未轮到
         check(outOfOrder.errors == 1 && outOfOrder.position == 1 && outOfOrder.next == 0,
                 "eye entered out of order is a miss and does not move");
     }
@@ -261,6 +260,97 @@ class CraftTrialTest {
                 "lit eye can be crossed again without error: " + t.feedback);
         move(t, 2, r); // 1 -> 3：收笔
         check(t.done && t.errors == 0, "goal completes after crossing the lit eye again");
+    }
+
+    private static boolean onBorder(int cell, int n) {
+        int x = cell % n, y = cell / n;
+        return x == 0 || y == 0 || x == n - 1 || y == n - 1;
+    }
+
+    @Test
+    void runeBoardInvariantsHoldAcrossSeeds() {
+        Rules r = new Rules();
+        for (int d = 0; d < 3; d++) {
+            int n = 7 + d, eyes = 3 + d;
+            for (int seed = 0; seed < 120; seed++) {
+                Trial t = trial("rune", d, seed, r);
+                assertEquals(n * n, t.grid.length, "grid is n*n");
+                int start = -1, goal = -1, walls = 0, eyeCells = 0;
+                int[] eyePos = new int[eyes];
+                Arrays.fill(eyePos, -1);
+                for (int i = 0; i < t.grid.length; i++) {
+                    int c = t.grid[i];
+                    if (c == 0) walls++;
+                    else if (c == 2) start = i;
+                    else if (c == 3) goal = i;
+                    else if (c >= 4) {
+                        int k = c - 4;
+                        check(k < eyes, "eye index in range");
+                        eyePos[k] = i;
+                        eyeCells++;
+                    }
+                }
+                check(start >= 0 && goal >= 0 && start != goal, "single start and goal");
+                assertEquals(eyes, eyeCells, "all eyes present");
+                assertEquals(Math.round(n * n * (r.runeObstacleBase + r.runeObstacleStep * d)), walls, "obstacle count");
+                check(onBorder(start, n) && onBorder(goal, n), "start/goal on border");
+                check(Math.abs(start % n - goal % n) + Math.abs(start / n - goal / n) >= n, "ends far apart");
+                int[] path = t.solution;
+                check(path != null && path.length == t.par + 1, "solution length matches par");
+                check(path[0] == start && path[path.length - 1] == goal, "solution spans start..goal");
+                boolean[] used = new boolean[n * n];
+                int seenEyes = 0;
+                for (int i = 0; i < path.length; i++) {
+                    int cell = path[i];
+                    check(cell >= 0 && cell < n * n && !used[cell], "solution is a simple path");
+                    used[cell] = true;
+                    check(t.grid[cell] != 0, "solution avoids walls");
+                    if (i > 0) {
+                        int a = path[i - 1];
+                        check(Math.abs(a % n - cell % n) + Math.abs(a / n - cell / n) == 1,
+                                "solution steps are orthogonal");
+                    }
+                    if (t.grid[cell] >= 4) {
+                        assertEquals(4 + seenEyes, t.grid[cell], "eyes appear in numbering order along the solution");
+                        seenEyes++;
+                    }
+                }
+                assertEquals(eyes, seenEyes, "solution passes every eye");
+                check(t.par >= n, "par at least start-goal lower bound");
+                check(t.par <= Math.round(2.6f * n) + 8, "par near target: " + t.par);
+            }
+        }
+    }
+
+    @Test
+    void runeInputGuardsAndQualityFloor() {
+        Rules r = new Rules();
+        Trial t = board(2, r, 2, 1, new int[]{2, 4, 1, 3});
+        assertFalse(t.accept(-1, 100, r), "negative direction key rejected");
+        assertFalse(t.accept(4, 100, r), "out-of-range direction key rejected");
+        assertEquals(0, t.steps, "rejected keys do not count as steps");
+        check(t.accept(1, 100, r), "first step accepted");
+        check(t.accept(3, 250, r), "undo accepted at valid time gap");
+        int stepsBefore = t.steps, posBefore = t.position;
+        assertFalse(t.accept(1, 260, r), "step faster than minStepMs rejected");
+        assertEquals(stepsBefore, t.steps, "too-fast step has no effect");
+        assertEquals(posBefore, t.position, "too-fast step keeps position");
+        assertFalse(t.accept(1, 200, r), "time going backwards rejected");
+        check(t.accept(1, 300, r), "normal step after cooldown");
+        check(t.accept(2, 450, r) && t.done, "goal finishes");
+        assertFalse(t.accept(3, 600, r), "input after completion is rejected");
+
+        Trial bump = board(0, r, 2, 0, new int[]{2, 1, 1, 3});
+        for (int i = 0; i < 30; i++) {
+            check(bump.accept(0, 100 + i * 50, r), "boundary bump accepted");
+        }
+        assertEquals(r.floor, bump.quality(r), 1e-6, "excess errors clamp to floor");
+
+        // 旧版存档残留的试炼没有 cols/trail（或数据不完整）：拒绝输入而不是除零/越界崩溃
+        Trial legacy = trial("rune", 0, 1, r);
+        legacy.cols = 0;
+        legacy.trail = new int[0];
+        assertFalse(legacy.accept(0, 100, r), "incomplete legacy rune trial is rejected safely");
     }
 
     @Test

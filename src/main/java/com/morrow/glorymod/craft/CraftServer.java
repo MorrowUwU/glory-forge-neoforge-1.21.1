@@ -164,7 +164,8 @@ public final class CraftServer {
         }
         Save s=load();Trial resume=null;
         // 宝石镶嵌不再有试炼：旧存档里的 gem 进度不再恢复
-        if(s!=null && !kind.equals("gem") && s.owner.equals(player.getUUID()) && s.trial.kind.equals(kind) && s.trial.part.equals(id) && s.revision==revision(forge) && !s.trial.done){resume=s.trial;clock(resume);}
+        if(s!=null && !kind.equals("gem") && s.owner.equals(player.getUUID()) && s.trial.kind.equals(kind) && s.trial.part.equals(id) && s.revision==revision(forge) && !s.trial.done
+                && (!kind.equals("rune") || (s.trial.cols>0 && s.trial.grid!=null && s.trial.grid.length==s.trial.cols*s.trial.cols && s.trial.trail!=null && s.trial.trail.length>=s.trial.cols*s.trial.cols))){resume=s.trial;clock(resume);}
         String viewArt="";int viewFace=-1;float viewU=.5f,viewV=.5f;
         if(kind.equals("rune") && part!=null && resume==null){var f=part.finish();viewArt=f.runeArt();viewFace=f.runeFace();viewU=f.runeU();viewV=f.runeV();}
         CraftPacket.send(player,new View(kind,id,name,R,resume,"",forge?0:faces(part,false),forge?0:slots(part),info.stream().limit(64).toList(),viewArt,viewFace,viewU,viewV));
