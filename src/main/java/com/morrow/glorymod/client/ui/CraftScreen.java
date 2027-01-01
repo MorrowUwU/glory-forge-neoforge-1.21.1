@@ -1628,7 +1628,7 @@ public final class CraftScreen extends Screen {
                 }
                 // 传送阵（docs/67）：A/B/C/D 方块；激活=亮青底+深色字母，已用/单向出口端=暗灰，锁定未激活=暗底细框
                 int portalCount=t.portalCount();
-                boolean portalsLocked=t.portalLock && !t.eyesDone();
+                boolean portalsLocked=t.portalLockedNow();
                 for(int pair=0;pair<portalCount;pair++){
                     int pa=t.portals[pair*2], pb=t.portals[pair*2+1];
                     boolean oneWay=t.portalOneWay!=null && pair<t.portalOneWay.length && t.portalOneWay[pair];
@@ -1753,7 +1753,10 @@ public final class CraftScreen extends Screen {
                 text(g,rx,py,"铭纹  "+carved+" / 标准 "+t.par,carved<=t.par?WHITE:GOLD);py+=18;
                 if(portalCount>0){
                     text(g,rx,py,portalCount>1?"传送 A↔B · C→D 单向":"传送 A↔B · 踩上即传",GOLD);py+=12;
-                    if(t.portalLock){text(g,rx,py,t.eyesDone()?"符眼已亮 · 传送阵激活":"符眼全亮后传送阵才激活",t.eyesDone()?OK:ACCENT);py+=12;}
+                    if(t.portalLock){
+                        boolean lockedNow=t.portalLockedNow();
+                        text(g,rx,py,lockedNow?"传送阵需 "+t.portalUnlockNeed()+" 个符眼解锁":"传送阵已激活",lockedNow?ACCENT:OK);py+=12;
+                    }
                 }
                 String affixName=Trial.affixName(t.affix);
                 if(!affixName.isEmpty()){text(g,rx,py,"词缀 · "+affixName,ACCENT);py+=12;}

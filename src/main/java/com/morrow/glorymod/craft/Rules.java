@@ -180,7 +180,7 @@ public final class Rules {
     /** 灵纹迷宫传送阵（docs/67，v4 默认见 docs/74，docs/75 单档）：按难度 [普通,困难,极限]
      *  - runePortalPairs：传送阵对数（1/1/1）；
      *  - runePortalOptional：该难度传送阵放在见证路线之外作「可选捷径」，par 仍按不传送计（默认关闭）；
-     *  - runePortalLock：符眼全部点亮后传送阵才激活（docs/75 起默认每档开启）；
+     *  - runePortalLock：开启传送阵锁定（docs/75 起默认每档开启）；docs/78 起单档铺点模式下每局随机门槛 0~符眼数，0=开局即可用；
      *  - runePortalDecoy：第二对为单向诱饵 A→B，不在见证路线上（默认关）；
      *  - runePortalMinSkip / runePortalMaxSkip：最优路线经过传送阵时至少/至多跳过多少步。 */
     public int[] runePortalPairs={1,1,1};

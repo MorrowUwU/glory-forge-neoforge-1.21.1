@@ -41,8 +41,10 @@ public final class Trial {
     /** 灵纹迷宫传送阵（docs/67）：portals[2p]=A 端、portals[2p+1]=B 端（格下标）；portalOneWay[p]=true 时只在 A 端触发（A→B）； */
     public int[] portals=new int[0];
     public boolean[] portalOneWay=new boolean[0];
-    /** true 时符眼全部点亮前传送阵不激活（踩上去按普通地板处理，且照常刻入路径）。 */
+    /** true 时需点亮至少 portalNeed 个符眼后传送阵才激活（踩上去按普通地板处理，且照常刻入路径）。 */
     public boolean portalLock;
+    /** 传送阵激活所需的已点亮符眼数（docs/78：每局 0~眼睛数随机；0 表示旧存档/不锁定，此时 portalLock 为 false；旧存档 portalLock=true 且 portalNeed=0 按「全部符眼」兼容）。 */
+    public int portalNeed;
     /** 已使用的回刀次数（docs/70）：踩回上一步与 KEY_UNDO 共用，旧存档缺省为 0=未用；上限见 Rules.runeUndos。 */
     public int undosUsed;
     /** 符眼是否顺序不限（docs/70，极限默认开启）：开启时 eyeMask 记录已点亮位图，next=已点亮个数；顺序模式下用 next 即可。 */
@@ -81,7 +83,7 @@ public final class Trial {
     // 符眼按规则点亮（顺序模式 1→N，自由顺序任意），全亮后走进出口收笔；撞墙 / 未轮到 / 封印未解 / 提前出口都只是原地提示。
     // 结算只看最终铭纹长度（trailLen-1）与标准 par 的差（docs/74）。
     // 传送阵（docs/67）：portals[2p]=A 端、portals[2p+1]=B 端；踩上即跨墙落到另一端，走进阵 1 步 + 传送 1 步，两端都刻入路径
-    // （旧痕不可再入 → 每对天然一局一次）；单向对只在 A 端触发；portalLock 时符眼全亮前不激活；落点已是旧痕则不发动。
+    // （旧痕不可再入 → 每对天然一局一次）；单向对只在 A 端触发；portalLock 时需点亮 portalNeed 个符眼后激活（docs/78：每局随机门槛）；落点已是旧痕则不发动。
     private static final int OPEN=1, START=2, GOAL=3, EYE=4;
     /** 冰面滑行格（docs/70）：进入后沿移动方向继续滑动，直到下一格不可进（墙/边界/符眼/终点/传送阵/旧痕）或落到普通走道为止。 */
     public static final int ICE=13;
@@ -95,14 +97,15 @@ public final class Trial {
     public static final int KEY_RESTART=5;
 
     /** 一次成功生成的盘面数据：path 为见证路线（含传送跳跃：相邻两项可不相邻，对应一次传送），eyeCells 为各符眼格（按编号顺序）。 */
-    private record Carved(int[] walls,int start,int goal,int[] path,int par,int[] portals,boolean[] oneWay,boolean lock,int[] eyeCells){}
+    private record Carved(int[] walls,int start,int goal,int[] path,int par,int[] portals,boolean[] oneWay,int portalNeed,int[] eyeCells){}
 
     /**
      * 生成灵纹迷宫（docs/59 v2 + docs/67 传送阵 + docs/74 生成算法 v3）：
      * 1) 随机回溯（DFS）生成完美迷宫（n=9/11/13），按 runeBraid 比例编织死胡同形成回路（v4 默认 35/45/55%，让路线有得选）；
      * 2) 入口在左边界随机行、出口在右边界随机行，边界留缺口；每个迷宫换最多 START_PAIRS 组起终点行；
-     * 3) 按难度放置传送阵（docs/67/72）：三档都在见证路线上作为捷径（par 含传送）；可选 2 对时第二对为单向诱饵（默认关）；
-     * 4) 符眼沿见证路线摆放（锁定模式要求全部符眼在传送阵 A 之前）；自由顺序模式再用状态 BFS 求真正最短的访问路线；
+     * 3) 按难度放置传送阵（docs/67/72/78）：见证路线上作为捷径（par 含传送）；单档铺点模式下每局随机解锁门槛（0~符眼数，0=开局可用），
+     *    传送阵 A 摆在第 k 个符眼之后，k 个符眼在 A 前、其余在 B 之后；可选 2 对时第二对为单向诱饵（默认关）；
+     * 4) 符眼沿见证路线摆放（旧的非铺点锁定模式要求全部符眼在传送阵 A 之前）；自由顺序模式再用状态 BFS 求真正最短的访问路线；
      * 5) par=见证路线步数（含传送的 1 步），落在 [runePathMin, runePathMax]×n；
      * 6) 决策段筛选：按必过节点切段，要求至少 1 段（普通）/ 2 段（困难、极限）存在「只长 ≤3 步的备选路线」，否则换种子重试，
      *    最多尝试 MAZE_ATTEMPTS×START_PAIRS 个候选，都不满足时取第一个可用候选（仍保证可解）。
@@ -120,6 +123,9 @@ public final class Trial {
         this.affix=affix;
         boolean freeOrder=flag(rules.runeFreeEyeOrder,diff)||"free_order".equals(affix);
         boolean lock=pairs>0 && !optional && (flag(rules.runePortalLock,diff)||"portal_lock".equals(affix));
+        // docs/78：单档铺点模式下传送阵解锁门槛不再固定为「全部符眼」——每局在 0~eyes 之间随机（0=开局即可用）；
+        // 若锁定来自 portal_lock 词缀则保持「全部符眼」；非铺点分支（旧配置）仍按全部符眼。
+        int forcedNeed="portal_lock".equals(affix)?eyes:-1;
         boolean decoy=pairs>=2 && !optional && flag(rules.runePortalDecoy,diff);
         int minSkip=Math.max(1,rules.runePortalMinSkip), maxSkip=Math.max(minSkip,rules.runePortalMaxSkip);
         int needChoices=diff==0?1:2;
@@ -164,7 +170,7 @@ public final class Trial {
                     walls[s]&=~WALL_W; walls[g]&=~WALL_E;
                     int[] path=bfsPath(walls,n,s,g);
                     if(path==null||path.length-1!=pr[2])continue;
-                    Carved cand=placeSpread(n,eyes,walls,s,g,path,minLen,maxLen,minSkip,maxSkip,lock,rnd);
+                    Carved cand=placeSpread(n,eyes,walls,s,g,path,minLen,maxLen,minSkip,maxSkip,lock,forcedNeed,rnd);
                     if(cand==null)continue;
                     if(freeOrder)cand=refineFreeOrder(n,walls,cand,minLen);
                     int sc=spreadScore(n,cand);
@@ -195,7 +201,7 @@ public final class Trial {
         }
         if(res==null)res=spread?bestSpread:fallback;
         if(res==null){ carveFallback(n,eyes,rules,diff,freeOrder); return; }
-        buildBoard(n,res.start,res.goal,res.eyeCells,res.walls,res.path,res.portals,res.oneWay,res.lock||lock,freeOrder);
+        buildBoard(n,res.start,res.goal,res.eyeCells,res.walls,res.path,res.portals,res.oneWay,res.portalNeed,freeOrder);
         reveal(fogAt(rules,diff),res.start); // 永久迷雾（docs/75）：开局照亮入口周围
         placeGates(rules,diff,res.path,eyes);
         placeIce(rules,diff,res.path,"ice".equals(affix)?1:0);
@@ -242,9 +248,9 @@ public final class Trial {
 
     /** 自由顺序（仅配置/词缀开启时）：用状态 BFS 求真正最短的访问次序替换见证路线（docs/74）；不更短则保持原样。 */
     private static Carved refineFreeOrder(int n,int[] walls,Carved cand,int minLen){
-        int[] better=bestFreeOrderPath(n,walls,cand.start,cand.goal,cand.eyeCells,cand.portals,cand.oneWay,cand.lock);
+        int[] better=bestFreeOrderPath(n,walls,cand.start,cand.goal,cand.eyeCells,cand.portals,cand.oneWay,cand.portalNeed>0);
         if(better!=null&&better.length-1>=minLen&&better.length<cand.path.length)
-            return new Carved(cand.walls,cand.start,cand.goal,better,better.length-1,cand.portals,cand.oneWay,cand.lock,cand.eyeCells);
+            return new Carved(cand.walls,cand.start,cand.goal,better,better.length-1,cand.portals,cand.oneWay,cand.portalNeed,cand.eyeCells);
         return cand;
     }
 
@@ -254,7 +260,7 @@ public final class Trial {
         if(L<minLen||L>maxLen)return null;
         int[] idx=pickIndices(1,L-1,eyes);
         if(idx==null)return null;
-        return new Carved(walls,s,g,path,L,new int[0],new boolean[0],false,eyeCellsOf(path,idx));
+        return new Carved(walls,s,g,path,L,new int[0],new boolean[0],0,eyeCellsOf(path,idx));
     }
 
     /** 普通难度：1 对双向传送，放在见证路径之外的支路口（可选捷径）；par 仍为不传送路线的步数，符眼全部落在原路径上。 */
@@ -279,7 +285,7 @@ public final class Trial {
                 if(pa==pb||manhattan(pa,pb,n)<3)continue;
                 int[] eyeIdx=splitEyes(L,eyes,t,u);
                 if(eyeIdx==null)continue;
-                return new Carved(walls,s,g,path,L,new int[]{pa,pb},new boolean[]{false},false,eyeCellsOf(path,eyeIdx));
+                return new Carved(walls,s,g,path,L,new int[]{pa,pb},new boolean[]{false},0,eyeCellsOf(path,eyeIdx));
             }
         }
         return null;
@@ -354,7 +360,7 @@ public final class Trial {
                     eyeIdx=new int[eyes];
                     for(int x=0;x<eyes;x++)eyeIdx[x]=valid[pick[x]];
                 }
-                return new Carved(walls,s,g,path,par,portals,oneWay,lock,eyeCellsOf(path,eyeIdx));
+                return new Carved(walls,s,g,path,par,portals,oneWay,lock?eyes:0,eyeCellsOf(path,eyeIdx));
             }
         }
         return null;
@@ -372,45 +378,69 @@ public final class Trial {
     /** 铺点模式最多换几张迷宫（找不到满格候选就取已试候选里评分最高的，控制耗时；docs/77）。 */
     private static final int SPREAD_MAZE_TRIES=24;
     /**
-     * 生成算法 v4（docs/77）：符眼/传送阵不再挤在最短路的某一小段上，而是铺满整张棋盘——
-     * ① 每张迷宫枚举左右边界的所有出入口组合，只保留路线长在 [minLen+minSkip, maxLen+maxSkip] 的组合，按长度从长到短试（直径思路）；
-     * ② 沿选中的长路线摆符眼：均匀铺在路线前段 [1..A−1]（等距），让符眼顺着一条绕遍棋盘的路线展开；
-     * ③ 传送阵 A→B 放在最后一个符眼之后，跳过 skip∈[minSkip,maxSkip] 步，par = 路线长 − skip（锁定传送阵规则自然满足：符眼全亮才走到 A）；
-     * ④ 候选还要过「棋盘利用度」筛选（四象限都有符眼、眼间距 ≥3、沿线照亮 ≥55% 棋盘）。
+     * 生成算法 v4（docs/77 + docs/78）：符眼/传送阵不再挤在最短路的某一小段上，而是铺满整张棋盘——
+     * ① 每张迷宫枚举左右边界的所有出入口组合，只保留路线长在 [minLen+minSkip, maxLen+maxSkip] 的组合，按穿四象限/照亮格数/长度排序；
+     * ② 每局随机决定传送阵解锁门槛 wantK（0~eyes；portal_lock 词缀强制为 eyes），把 A 摆在路线第 wantK 个符眼之后；
+     * ③ 符眼按 wantK 分布在两段：A 之前 [1..A−1] 等距摆 wantK 个、B 之后 [B+1..L−1] 等距摆另外 eyes−wantK 个；
+     * ④ 传送阵 A→B 跳过 skip∈[minSkip,maxSkip] 步，par = 路线长 − skip；A 到达时正好点亮 wantK 个符眼，锁定门槛自然满足；
+     * ⑤ 候选还要过「棋盘利用度」筛选（四象限都有符眼、眼间距 ≥3、沿线照亮 ≥58% 棋盘）。
      */
-    private static Carved placeSpread(int n,int eyes,int[] walls,int s,int g,int[] path,int minLen,int maxLen,int minSkip,int maxSkip,boolean lock,Random rnd){
+    private static Carved placeSpread(int n,int eyes,int[] walls,int s,int g,int[] path,int minLen,int maxLen,int minSkip,int maxSkip,boolean lockRule,int forcedNeed,Random rnd){
         int L0=path.length-1;
         List<int[]> tries=new ArrayList<>(); // {i(A 下标), skip}
         for(int skip=minSkip;skip<=maxSkip;skip++){
             int par=L0-skip;
             if(par<minLen||par>maxLen)continue;
             int iMax=L0-2-skip; // j=i+skip+1 ≤ L0-1（B 必须在出口之前）
-            for(int i=iMax;i>=eyes+1;i--) tries.add(new int[]{i,skip});
+            for(int i=iMax;i>=1;i--) tries.add(new int[]{i,skip}); // A 可在路线上任意位置（docs/78：不再固定排在最后）
         }
         if(tries.isEmpty())return null;
         shuffle(tries,rnd);
-        tries.sort((a,b)->b[0]-a[0]); // 稳定排序：A 越靠后越好（符眼区更大、铺得更开），同 i 随机
-        int lim=Math.min(tries.size(),16);
-        Carved best=null; int bestScore=-1;
-        for(int t=0;t<lim;t++){
-            int i=tries.get(t)[0], skip=tries.get(t)[1];
-            int j=i+skip+1;
-            int A=path[i], B=path[j];
-            if(manhattan(A,B,n)<3)continue;
-            int[] baseIdx=pickIndices(1,i-1,eyes);
-            if(baseIdx==null)continue;
-            int[] wit=new int[i+1+(L0-j+1)];
-            System.arraycopy(path,0,wit,0,i+1);
-            System.arraycopy(path,j,wit,i+1,L0-j+1);
-            // 同一 (i,skip) 下微调符眼下标（±1，保持递增），取铺得最开的那个
-            for(int v=0;v<4;v++){
-                int[] idx=v==0?baseIdx:varyEyeIdx(baseIdx,1,i-1,rnd);
-                Carved cand=new Carved(walls,s,g,wit,L0-skip,new int[]{A,B},new boolean[]{false},lock,eyeCellsOf(path,idx));
-                int sc=spreadScore(n,cand);
-                if(sc>bestScore){bestScore=sc;best=cand;}
+        // docs/78：每局随机决定传送阵解锁门槛 wantK（0=开局即可用，1..eyes=点亮这么多个符眼后激活）；
+        // portal_lock 词缀强制保持「全部符眼」。wantK 也决定 A 前面摆几个符眼、B 后面摆几个，符眼随传送阵自然铺到路线两段。
+        int wantK=forcedNeed>=0?Math.min(forcedNeed,eyes):rnd.nextInt(eyes+1);
+        for(int pass=0;pass<2;pass++){
+            int lim=Math.min(tries.size(),pass==0?24:24);
+            Carved best=null; int bestScore=-1;
+            for(int t=0;t<lim;t++){
+                int i=tries.get(t)[0], skip=tries.get(t)[1];
+                int j=i+skip+1;
+                int A=path[i], B=path[j];
+                if(manhattan(A,B,n)<3)continue;
+                int kLo=Math.max(0,eyes-(L0-j-1)), kHi=Math.min(eyes,i-1);
+                if(kLo>kHi)continue;
+                int k=pass==0?wantK:kLo+rnd.nextInt(kHi-kLo+1);
+                if(k<kLo||k>kHi)continue;
+                int bc=k, ac=eyes-k;
+                int[] b0=bc>0?pickIndices(1,i-1,bc):new int[0];
+                int[] a0=ac>0?pickIndices(j+1,L0-1,ac):new int[0];
+                if(b0==null||a0==null)continue;
+                int[] baseIdx=concat(b0,a0);
+                int[] wit=new int[i+1+(L0-j+1)];
+                System.arraycopy(path,0,wit,0,i+1);
+                System.arraycopy(path,j,wit,i+1,L0-j+1);
+                int need=lockRule&&k>0?k:0;
+                // 同一 (i,skip,k) 下微调符眼下标（±1，保持递增），取铺得最开的那个
+                for(int v=0;v<4;v++){
+                    int[] bIdx=bc>0?varyEyeIdx(b0,1,i-1,rnd):b0;
+                    int[] aIdx=ac>0?varyEyeIdx(a0,j+1,L0-1,rnd):a0;
+                    int[] idx=v==0?baseIdx:concat(bIdx,aIdx);
+                    Carved cand=new Carved(walls,s,g,wit,L0-skip,new int[]{A,B},new boolean[]{false},need,eyeCellsOf(path,idx));
+                    int sc=spreadScore(n,cand);
+                    if(sc>bestScore){bestScore=sc;best=cand;}
+                }
             }
+            if(best!=null)return best;
         }
-        return best;
+        return null;
+    }
+    private static int[] concat(int[] a,int[] b){
+        if(a.length==0)return b.clone();
+        if(b.length==0)return a.clone();
+        int[] out=new int[a.length+b.length];
+        System.arraycopy(a,0,out,0,a.length);
+        System.arraycopy(b,0,out,a.length,b.length);
+        return out;
     }
     /** 符眼下标微调（±1，保持严格递增且在 [lo,hi] 内），用来在路线同一段上把符眼挪到更分散的格子。 */
     private static int[] varyEyeIdx(int[] base,int lo,int hi,Random rnd){
@@ -500,7 +530,7 @@ public final class Trial {
         int[] path=new int[n]; for(int i=0;i<n;i++)path[i]=i;
         int[] eyeCells=new int[Math.min(eyes,n-2)];
         for(int k=0;k<eyeCells.length;k++)eyeCells[k]=1+k;
-        buildBoard(n,0,n-1,eyeCells,walls,path,new int[0],new boolean[0],false,freeOrder);
+        buildBoard(n,0,n-1,eyeCells,walls,path,new int[0],new boolean[0],0,freeOrder);
         reveal(fogAt(rules,diff),0);
         placeGates(rules,diff,path,eyes);
         placeIce(rules,diff,path,"ice".equals(affix)?1:0);
@@ -833,7 +863,7 @@ public final class Trial {
     private static void shuffleInts(int[] a,Random rnd){for(int i=a.length-1;i>0;i--){int j=rnd.nextInt(i+1);int t=a[i];a[i]=a[j];a[j]=t;}}
     private static <T> void shuffle(List<T> a,Random rnd){for(int i=a.size()-1;i>0;i--){int j=rnd.nextInt(i+1);T t=a.get(i);a.set(i,a.get(j));a.set(j,t);}}
 
-    private void buildBoard(int n,int start,int goalCell,int[] eyeCells,int[] walls,int[] path,int[] portals,boolean[] oneWay,boolean lock,boolean freeOrder){
+    private void buildBoard(int n,int start,int goalCell,int[] eyeCells,int[] walls,int[] path,int[] portals,boolean[] oneWay,int lockNeed,boolean freeOrder){
         int total=n*n;
         grid=new int[total]; Arrays.fill(grid,OPEN);
         for(int k=0;k<eyeCells.length;k++)grid[eyeCells[k]]=EYE+k;
@@ -841,7 +871,8 @@ public final class Trial {
         this.walls=walls;
         this.portals=portals==null?new int[0]:portals.clone();
         this.portalOneWay=oneWay==null?new boolean[0]:oneWay.clone();
-        this.portalLock=lock;
+        this.portalLock=lockNeed>0;
+        this.portalNeed=lockNeed>0?lockNeed:0;
         this.freeEyeOrder=freeOrder;
         this.gateNeed=new int[total];
         this.explored=new long[(total+63)/64];
@@ -1121,6 +1152,10 @@ public final class Trial {
     public boolean eyesDone(){return freeEyeOrder ? rows>0 && Integer.bitCount(eyeMask)>=rows : next>=rows;}
     /** 传送阵对数（旧存档 portals 为 null 时按 0 对处理）。 */
     public int portalCount(){return portals==null?0:portals.length/2;}
+    /** 传送阵激活所需已点亮符眼数（旧存档 portalLock=true 但缺 portalNeed 字段时按全部符眼兼容）。 */
+    public int portalUnlockNeed(){return portalNeed>0?Math.min(portalNeed,Math.max(1,rows)):Math.max(1,rows);}
+    /** 传送阵当前是否仍锁定（需点亮足够符眼才激活）。 */
+    public boolean portalLockedNow(){return portalLock && next<portalUnlockNeed();}
     private int portalPairOf(int cell){
         if(portals==null)return -1;
         for(int p=0;p*2+1<portals.length;p++)if(portals[p*2]==cell||portals[p*2+1]==cell)return p;
@@ -1295,8 +1330,8 @@ public final class Trial {
                     int pa=portals[pair*2], pb=portals[pair*2+1];
                     boolean oneWay=portalOneWay!=null && pair<portalOneWay.length && portalOneWay[pair];
                     int dest=-1, endAt=0, endTo=1;
-                    if(portalLock && !eyesDone()){
-                        feedback="传送阵未激活 · 先点齐符眼";
+                    if(portalLockedNow()){
+                        feedback="传送阵未激活 · 需先点亮 "+portalUnlockNeed()+" 个符眼";
                     }else{
                         if(p==pa){dest=pb;endAt=0;endTo=1;}
                         else if(!oneWay){dest=pa;endAt=1;endTo=0;}

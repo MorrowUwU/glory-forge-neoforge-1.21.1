@@ -331,6 +331,7 @@ class CraftTrialTest {
             int minLen = Math.round(r.runePathMin * n), maxLen = Math.round(r.runePathMax * n);
             int seedsWithAllIceOnPath = 0, iceOnPathTotal = 0, iceTotal = 0, seeds = 120;
             int spreadQuad4 = 0, eyeMinSum = 0;
+            int[] needHist = new int[eyes + 1];
             double eyePairSum = 0;
             long spreadRevealSum = 0;
             for (int seed = 0; seed < seeds; seed++) {
@@ -422,7 +423,17 @@ class CraftTrialTest {
                 int wantPairs = r.runePortalPairs[d];
                 assertEquals(wantPairs, t.portalCount(), "portal pair count follows difficulty");
                 check(t.portalOneWay != null && t.portalOneWay.length == wantPairs, "one-way flags match pair count");
-                assertEquals(r.runePortalLock[d] || "portal_lock".equals(t.affix), t.portalLock, "lock flag follows difficulty + affix");
+                // docs/78：传送阵解锁门槛每局随机 0~eyes（0=开局可用）；portal_lock 词缀强制全部符眼；旧配置未开锁定时不锁
+                int lockNeed = t.portalLock ? t.portalUnlockNeed() : 0;
+                needHist[lockNeed]++;
+                if ("portal_lock".equals(t.affix)) {
+                    check(t.portalLock && t.portalUnlockNeed() == eyes, "portal_lock affix keeps the all-eyes lock");
+                } else if (!(r.runePortalLock[d] || "portal_lock".equals(t.affix))) {
+                    check(!t.portalLock, "lock disabled by rules when no affix");
+                } else {
+                    check(lockNeed >= 0 && lockNeed <= eyes, "portal unlock need within eye count: " + lockNeed);
+                    if (!t.portalLock) assertEquals(0, t.portalNeed, "unlocked portal records need 0");
+                }
                 for (int p = 0; p < wantPairs; p++) {
                     int pa = t.portals[p * 2], pb = t.portals[p * 2 + 1];
                     check(pa >= 0 && pa < n * n && pb >= 0 && pb < n * n && pa != pb, "portal endpoints in range and distinct");
@@ -535,8 +546,24 @@ class CraftTrialTest {
                         check(!t.portalOneWay[0], "main portal pair is two-way");
                     }
                     if (t.portalLock) {
-                        for (int i = 0; i < path.length; i++) {
-                            if (t.grid[path[i]] >= 4 && t.grid[path[i]] < Trial.ICE) check(i < jumpPos, "locked portal is entered only after every eye is lit");
+                        if (wantPairs == 1) {
+                            // 锁定门槛 = 传送阵 A 之前已经点亮的符眼数：走到 A 时刚好解锁（docs/78）
+                            // 注意 path[jumpPos] 是 A，path[jumpPos+1] 是落点 B；跳点可能在循环里被后续跳跃覆盖，这里取唯一一次跳
+                            int jumpAt = -1;
+                            for (int i = 1; i < path.length; i++) {
+                                int a = path[i - 1], b = path[i];
+                                if (Math.abs(a % n - b % n) + Math.abs(a / n - b / n) > 1) { jumpAt = i - 1; break; }
+                            }
+                            int before = 0;
+                            for (int i = 0; i < jumpAt; i++) {
+                                int c = t.grid[path[i]];
+                                if (c >= 4 && c < Trial.ICE) before++;
+                            }
+                            assertEquals(before, t.portalUnlockNeed(), "portal A sits right after its unlock-th eye");
+                        } else {
+                            for (int i = 0; i < path.length; i++) {
+                                if (t.grid[path[i]] >= 4 && t.grid[path[i]] < Trial.ICE) check(i < jumpPos, "decoy-config locked portal still waits for every eye");
+                            }
                         }
                     }
                 }
@@ -552,6 +579,14 @@ class CraftTrialTest {
                     "docs/77: witness route reveals >= 52% of the board on average (" + (spreadRevealSum / (double) seeds) + "/" + (n * n) + ")");
             check(eyeMinSum >= seeds * 3.0, "docs/77: eyes keep their distance (avg min pairwise " + (eyeMinSum / (double) seeds) + ")");
             check(eyePairSum >= seeds * 5.0, "docs/77: eyes spread across the whole board (avg pairwise " + (eyePairSum / seeds) + ")");
+            int distinctNeeds = 0;
+            for (int v : needHist) if (v > 0) distinctNeeds++;
+            check(distinctNeeds >= 4, "docs/78: portal unlock need varies across runs: " + java.util.Arrays.toString(needHist));
+            check(needHist[0] > 0, "docs/78: some runs let the portal work from the start");
+            check(needHist[eyes] > 0, "docs/78: some runs still lock the portal until the last eye");
+            int partial = 0;
+            for (int k = 1; k < eyes; k++) partial += needHist[k];
+            check(partial > seeds / 2, "docs/78: most runs unlock the portal somewhere in the middle");
         }
     }
 
@@ -642,6 +677,39 @@ class CraftTrialTest {
         move(u, 0, r); // 5 -> 2（A）：符眼已全亮 → 传送到 6
         check(u.position == 6 && u.errors == 0 && u.steps == 5 && u.trailLen == 6,
                 "portal activates once every eye is lit");
+    }
+
+    @Test
+    void runePortalLockHonoursPortalNeedThreshold() {
+        Rules r = new Rules();
+        int[] g = {2, 1, 1, 1, 4, 1, 1, 1, 3}; // 3×3，A=1，B=7
+        Trial t = board(2, r, 3, 1, g);
+        t.rows = 2; // 仅验证门槛：2 个符眼，当前已点亮 1 个
+        t.portals = new int[]{1, 7};
+        t.portalOneWay = new boolean[]{false};
+        t.portalLock = true;
+        t.portalNeed = 2;
+        t.next = 1;
+        check(t.portalLockedNow(), "portal stays locked before portalNeed eyes are lit");
+        move(t, 1, r); // 0 -> 1（A）：next=1 < 2 → 不传送
+        check(t.position == 1 && t.feedback.contains("2") && t.feedback.contains("未激活"),
+                "locked portal explains the remaining unlock need: " + t.feedback);
+        check(t.accept(Trial.KEY_UNDO, t.time + 150, r), "step back to entrance");
+        check(t.position == 0 && t.trailLen == 1, "back at entrance");
+        t.next = 2;
+        check(!t.portalLockedNow(), "portal unlocks once portalNeed eyes are lit");
+        move(t, 1, r); // 0 -> 1（A）→ 7
+        check(t.position == 7 && t.trailLen == 3 && t.steps == 4, "unlocked portal teleports to B");
+
+        // 旧存档兼容：portalLock=true 但没有 portalNeed 字段（0）→ 按全部符眼处理
+        Trial legacy = board(2, r, 3, 1, g);
+        legacy.rows = 2;
+        legacy.portals = new int[]{1, 7};
+        legacy.portalOneWay = new boolean[]{false};
+        legacy.portalLock = true;
+        legacy.portalNeed = 0;
+        legacy.next = 1;
+        check(legacy.portalLockedNow() && legacy.portalUnlockNeed() == 2, "legacy save without portalNeed keeps the all-eyes lock");
     }
 
     @Test
@@ -944,7 +1012,8 @@ class CraftTrialTest {
                 assertEquals("", t.affix, "docs/75: no random affix by default");
                 check(!t.freeEyeOrder, "docs/75: sequential eyes by default");
                 assertEquals(1, t.portalCount(), "one portal pair");
-                check(t.portalLock, "docs/75: portal is locked until every eye is lit");
+                if (t.portalLock) check(t.portalUnlockNeed() >= 1 && t.portalUnlockNeed() <= t.rows, "docs/78: locked portal threshold in range");
+                else assertEquals(0, t.portalNeed, "docs/78: unlocked portal has no threshold");
                 assertEquals(2, r.runeIceCount[d], "docs/75: two ice cells");
                 assertEquals(2, r.runeGateCount[d], "docs/75: two gates");
                 assertEquals(1, r.runeFogRadius[d], "docs/75: permanent fog radius 1");
@@ -982,6 +1051,7 @@ class CraftTrialTest {
         Trial p = trial("rune", 2, 11, pl);
         assertEquals("portal_lock", p.affix);
         check(p.portalLock, "portal_lock locks the portal until all eyes are lit");
+        assertEquals(p.rows, p.portalUnlockNeed(), "portal_lock affix unlocks only after the last eye");
 
         Rules mi = new Rules();
         mi.runeAffixEnabled = new boolean[]{true, true, true};
