@@ -77,6 +77,17 @@ public final class SlotRoles {
     public static final Role POMMEL = new Role(0.85, 0.75, 1.0, 0.10);
     public static final Role HANDLE = new Role(0.90, 1.10, 1.0, 0.05);
     public static final Role AUX = new Role(0.70, 0.80, 1.0, 0.0);
+    /** 刀鞘/剑鞘（docs/60 M4）：纯外观件，材料不提供攻击/耐久/攻速；重量另乘 sheathWeightFactor。 */
+    public static final Role SHEATH = new Role(0.0, 0.0, 1.0, 0.0);
+    public static final String SHEATH_SLOT = "sheath";
+
+    public static boolean isSheath(String slot) {
+        return SHEATH_SLOT.equals(slot);
+    }
+
+    public static boolean isSheath(PartState part) {
+        return part != null && isSheath(part.slot());
+    }
 
     /**
      * 按槽位名与“是否为核心槽位上的第一个部件”取方向系数。
@@ -89,6 +100,7 @@ public final class SlotRoles {
             return AUX;
         }
         return switch (slot) {
+            case "sheath" -> SHEATH;
             case "grip" -> firstInCoreSlot ? GRIP : AUX;
             case "mace_core" -> firstInCoreSlot ? MACE_CORE : AUX;
             case "guard" -> GUARD;
@@ -114,7 +126,7 @@ public final class SlotRoles {
             return false;
         }
         return switch (slot) {
-            case "grip", "guard", "pommel", "handle", "mace_core" -> true;
+            case "grip", "guard", "pommel", "handle", "mace_core", "sheath" -> true;
             default -> MAIN_CORE_SLOTS.contains(slot);
         };
     }
@@ -215,9 +227,14 @@ public final class SlotRoles {
             }
             Role r = AUX;
             if (found != null) {
-                r = found;
-                for (int i = 0; i < Math.min(depth, CHILD_MAX_DEPTH); i++) {
-                    r = childOf(r);
+                // 鞘的子部件同样不提供攻击/耐久（docs/60 M4：子部件沿链继承到 0）
+                if (found == SHEATH) {
+                    r = SHEATH;
+                } else {
+                    r = found;
+                    for (int i = 0; i < Math.min(depth, CHILD_MAX_DEPTH); i++) {
+                        r = childOf(r);
+                    }
                 }
             }
             roles.put(p.partId(), r);

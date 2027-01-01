@@ -62,6 +62,21 @@ public final class BlueprintValidator {
             }
         }
 
+        // 3.6) 双持形态（docs/60 M5）：左手组非空、真子集、部件存在、锚点属于左手组
+        List<String> allPartIds = new ArrayList<>();
+        for (PartEntry e : blueprint.parts()) {
+            allPartIds.add(e.part().id());
+        }
+        for (BlueprintFormRef form : m.forms()) {
+            if (form.dual().isPresent()) {
+                String err = form.dual().get().validate(allPartIds);
+                if (err != null) {
+                    issues.add(err(BlueprintError.INVALID_DUAL, "manifest.forms[" + form.formId() + "]",
+                            "form dual invalid: " + err));
+                }
+            }
+        }
+
         // 4) 形态与切换动画
         for (BlueprintFormRef form : m.forms()) {
             if (form.switchAnimation().isEmpty()) {

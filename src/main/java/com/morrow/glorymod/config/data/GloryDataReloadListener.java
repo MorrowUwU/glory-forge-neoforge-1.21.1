@@ -91,4 +91,42 @@ public final class GloryDataReloadListener {
             parseAll(object, PartTemplateDef.CODEC, "part template", GloryData::setPartTemplates);
         }
     }
+
+    /** 剑胚定义：glory/weapon_bases/&lt;id&gt;.json（docs/60 M2）。 */
+    public static final class WeaponBases extends SimpleJsonResourceReloadListener {
+        public WeaponBases() {
+            super(GSON, "glory/weapon_bases");
+        }
+
+        @Override
+        protected void apply(Map<ResourceLocation, JsonElement> object, ResourceManager resourceManager, ProfilerFiller profiler) {
+            parseAll(object, WeaponBaseDef.CODEC, "weapon base", GloryData::setWeaponBases);
+        }
+    }
+
+    /** 内置武器样本：glory/samples/&lt;id&gt;.json 是蓝图内嵌 JSON（{manifest,parts,meshes,animations}）原文。 */
+    public static final class Samples extends SimpleJsonResourceReloadListener {
+        public Samples() {
+            super(GSON, "glory/samples");
+        }
+
+        @Override
+        protected void apply(Map<ResourceLocation, JsonElement> object, ResourceManager resourceManager, ProfilerFiller profiler) {
+            Map<ResourceLocation, String> out = new HashMap<>();
+            object.forEach((id, json) -> {
+                String raw = json == null ? null : GSON.toJson(json);
+                if (raw == null || raw.isEmpty()) {
+                    return;
+                }
+                if (com.morrow.glorymod.blueprint.BlueprintIO.fromJsonString(raw).isEmpty()) {
+                    GloryForge.LOGGER.warn("Invalid weapon sample {}: not a valid blueprint json", id);
+                    return;
+                }
+                out.put(id, raw);
+            });
+            Map<ResourceLocation, String> immutable = Map.copyOf(out);
+            GloryData.setSamples(immutable);
+            GloryForge.LOGGER.info("Loaded {} weapon sample(s)", immutable.size());
+        }
+    }
 }

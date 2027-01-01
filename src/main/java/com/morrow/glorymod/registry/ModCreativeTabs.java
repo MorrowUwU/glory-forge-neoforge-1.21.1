@@ -42,6 +42,31 @@ public final class ModCreativeTabs {
                         output.accept(ModItems.POLISHING_OIL);
                         output.accept(ModItems.CLOTH);
                         output.accept(ModItems.POLISH_POWDER);
+                        // docs/60 M2 修订二：剑胚物品占位（按配置/数据包的剑胚列表生成，每种剑胚一个带组件的占位物品）
+                        try {
+                            var baseIds = new java.util.ArrayList<>(com.morrow.glorymod.blueprint.WeaponBaseConfig.merged().keySet());
+                            baseIds.sort((a, b) -> {
+                                var da = com.morrow.glorymod.blueprint.WeaponBaseConfig.get(a);
+                                var db = com.morrow.glorymod.blueprint.WeaponBaseConfig.get(b);
+                                int ta = da == null ? 0 : da.tier();
+                                int tb = db == null ? 0 : db.tier();
+                                return ta != tb ? Integer.compare(ta, tb) : a.toString().compareTo(b.toString());
+                            });
+                            for (net.minecraft.resources.ResourceLocation bid : baseIds) {
+                                output.accept(com.morrow.glorymod.item.WeaponBaseItem.stackFor(bid));
+                            }
+                        } catch (Throwable ignored) {
+                            // 数据包/配置不可用时静默跳过
+                        }
+                        // docs/60 M1 / docs/62：预设武器（战利品"橙武"同款；属性由 config/glory_presets.json 配置）
+                        try {
+                            for (net.minecraft.resources.ResourceLocation sid
+                                    : com.morrow.glorymod.weapon.PresetWeapons.ids()) {
+                                com.morrow.glorymod.weapon.PresetWeapons.build(sid).ifPresent(output::accept);
+                            }
+                        } catch (Throwable ignored) {
+                            // 数据包未加载时静默跳过
+                        }
                     })
                     .build());
 

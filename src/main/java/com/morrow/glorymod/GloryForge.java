@@ -52,5 +52,9 @@ public class GloryForge {
         event.addListener(new GloryDataReloadListener.Materials());
         event.addListener(new GloryDataReloadListener.WeaponTypes());
         event.addListener(new GloryDataReloadListener.PartTemplates());
+        event.addListener(new GloryDataReloadListener.WeaponBases());
+        event.addListener(new GloryDataReloadListener.Samples());
+        // /gloryforge sample <id> [quality]：按内置样本生成预设武器（测试/管理员用）
+        NeoForge.EVENT_BUS.addListener(com.morrow.glorymod.workbench.GloryCommands::onRegisterCommands);
     }
 }

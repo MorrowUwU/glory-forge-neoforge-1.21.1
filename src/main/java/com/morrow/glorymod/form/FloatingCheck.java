@@ -32,6 +32,7 @@ public final class FloatingCheck {
             return out;
         }
         double tol = Math.max(0.0, tolerance);
+        // 刀鞘（docs/60 M4）参与物理接触连通（可作桥梁）但自身从不判浮空
         List<PartState> solid = new java.util.ArrayList<>();
         for (PartState p : parts) {
             if (!p.allowFloating()) {
@@ -51,11 +52,12 @@ public final class FloatingCheck {
                 }
             }
         }
-        int root = 0;
+        int root = -1;
         boolean found = false;
         for (String preferred : new String[]{"grip", "handle"}) {
             for (int i = 0; i < n && !found; i++) {
-                if (preferred.equals(solid.get(i).slot())) {
+                if (preferred.equals(solid.get(i).slot())
+                        && !com.morrow.glorymod.material.SlotRoles.isSheath(solid.get(i))) {
                     root = i;
                     found = true;
                 }
@@ -63,6 +65,17 @@ public final class FloatingCheck {
             if (found) {
                 break;
             }
+        }
+        if (root < 0) {
+            for (int i = 0; i < n; i++) {
+                if (!com.morrow.glorymod.material.SlotRoles.isSheath(solid.get(i))) {
+                    root = i;
+                    break;
+                }
+            }
+        }
+        if (root < 0) {
+            return out;
         }
         boolean[] inMain = new boolean[n];
         java.util.ArrayDeque<Integer> queue = new java.util.ArrayDeque<>();
@@ -78,7 +91,7 @@ public final class FloatingCheck {
             }
         }
         for (int i = 0; i < n; i++) {
-            if (!inMain[i]) {
+            if (!inMain[i] && !com.morrow.glorymod.material.SlotRoles.isSheath(solid.get(i))) {
                 out.add(solid.get(i).partId());
             }
         }

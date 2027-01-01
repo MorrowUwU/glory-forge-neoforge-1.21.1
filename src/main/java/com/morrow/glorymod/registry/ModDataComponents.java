@@ -1,5 +1,7 @@
 package com.morrow.glorymod.registry;
 
+import net.minecraft.network.codec.ByteBufCodecs;
+
 import com.morrow.glorymod.GloryForge;
 import com.morrow.glorymod.weapon.AssemblyProgress;
 import com.morrow.glorymod.weapon.WeaponForms;
@@ -65,6 +67,33 @@ public final class ModDataComponents {
             COMPONENTS.registerComponentType("weapon_blueprint_name", builder -> builder
                     .persistent(com.mojang.serialization.Codec.STRING)
                     .networkSynchronized(net.minecraft.network.codec.ByteBufCodecs.STRING_UTF8));
+
+    /**
+     * 剑胚（基底）快照（docs/60 M2）：精修/形态切换重算属性时带入工艺系数与底料信息；
+     * 无剑胚/旧武器的成品无此组件（等价于工艺系数 1.0、无底料）。
+     */
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<com.morrow.glorymod.blueprint.BlueprintBase>> WEAPON_BASE =
+            COMPONENTS.registerComponentType("weapon_base", builder -> builder
+                    .persistent(com.morrow.glorymod.blueprint.BlueprintBase.CODEC)
+                    .networkSynchronized(ByteBufCodecs.fromCodecWithRegistries(com.morrow.glorymod.blueprint.BlueprintBase.CODEC)));
+
+    /** 剑胚物品（weapon_base）携带的剑胚 id（docs/60 M2 修订二）：同物品区分粗胚/良胚/精胚/宝胚等。 */
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<String>> WEAPON_BASE_ID =
+            COMPONENTS.registerComponentType("weapon_base_id", builder -> builder
+                    .persistent(com.mojang.serialization.Codec.STRING)
+                    .networkSynchronized(ByteBufCodecs.STRING_UTF8));
+
+    /** 入鞘展示（docs/60 M4）：成品携带蓝图的入鞘挂点与姿态，供玩家腰间/背后渲染刀鞘武器。 */
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<com.morrow.glorymod.blueprint.BlueprintStowed>> WEAPON_STOWED =
+            COMPONENTS.registerComponentType("weapon_stowed", builder -> builder
+                    .persistent(com.morrow.glorymod.blueprint.BlueprintStowed.CODEC)
+                    .networkSynchronized(ByteBufCodecs.fromCodecWithRegistries(com.morrow.glorymod.blueprint.BlueprintStowed.CODEC)));
+
+    /** 双持生效态（docs/60 M5）：主手持有 + 当前形态双持 + 副手为空时为 true；用于动态加减双持攻速加成（派生状态）。 */
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<Boolean>> WEAPON_DUAL_ACTIVE =
+            COMPONENTS.registerComponentType("weapon_dual_active", builder -> builder
+                    .persistent(com.mojang.serialization.Codec.BOOL)
+                    .networkSynchronized(net.minecraft.network.codec.ByteBufCodecs.BOOL));
 
     /** 打磨度（0..1）：用武器造成伤害或消耗耐久积累，满 100% 可对已抛光部件进行一次「打磨提升」（docs/54-A2-v3）。 */
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<Float>> POLISH_CHARGE =

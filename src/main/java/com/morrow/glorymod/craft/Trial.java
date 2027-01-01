@@ -26,6 +26,8 @@ public final class Trial {
     public transient boolean lastStepValid;
     /** 本次打磨是否投入了抛光粉（0/1）：把随机品质分布均值上调 polishPowderMeanBonus。 */
     public int polishCharm;
+    /** 改形参数（kind=reshape，docs/60 M3）：长(Y)/宽(X)/厚(Z) 缩放与沿最长轴的锥度。 */
+    public float sx=1f, sy=1f, sz=1f, taper=0f;
     public float sum,baseSum,extraSum;
     public int[] grid;
     public String feedback="";

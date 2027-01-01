@@ -220,8 +220,10 @@ public final class WeaponRefineService {
         }
         ResourceLocation currentType = forms != null && forms.currentForm() != null
                 ? forms.currentForm().weaponType() : stats.weaponType();
+        double baseEfficiency = com.morrow.glorymod.blueprint.WeaponBaseRules.efficiencyOf(
+                stack.get(ModDataComponents.WEAPON_BASE.get()));
         AttributeResolver.Result resolved = AttributeResolver.resolve(
-                nextParts, currentType, stats.quality());
+                nextParts, currentType, stats.quality(), baseEfficiency);
         if (!resolved.ok()) {
             notice(player, "glory_forge.msg.invalid_material", "", true);
             return false;
@@ -232,13 +234,15 @@ public final class WeaponRefineService {
         ResourceLocation primaryType = forms != null && !forms.forms().isEmpty()
                 && forms.forms().get(0).weaponType() != null ? forms.forms().get(0).weaponType() : currentType;
         Map<String, Map<String, Double>> partBase = AttributeResolver.resolvePartBase(
-                nextParts, primaryType, stats.quality());
+                nextParts, primaryType, stats.quality(), baseEfficiency);
         // 当前形态下按实际模型长度重算攻击距离（保留一位小数）
         Map<String, com.morrow.glorymod.part.TransformData> tfMap = new java.util.LinkedHashMap<>();
         for (PartState p : nextParts) {
             tfMap.put(p.partId(), p.transform());
         }
-        double reach = com.morrow.glorymod.weapon.WeaponReach.computeForStack(stack, nextParts, tfMap);
+        com.morrow.glorymod.weapon.DualWield curDual = forms != null && forms.currentForm() != null
+                ? forms.currentForm().dual().orElse(null) : null;
+        double reach = com.morrow.glorymod.weapon.WeaponReach.computeForStack(stack, nextParts, tfMap, curDual);
         com.morrow.glorymod.weapon.WeaponStats nextStats =
                 com.morrow.glorymod.weapon.WeaponReach.withReach(resolved.stats(), reach);
 

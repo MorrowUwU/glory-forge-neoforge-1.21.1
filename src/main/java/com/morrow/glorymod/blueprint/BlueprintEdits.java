@@ -70,6 +70,11 @@ public final class BlueprintEdits {
                     slotTemplates.put(s, tpl);
                 }
             }
+            // docs/60 M4：刀鞘槽位（可选槽，不占必需槽）
+            ResourceLocation sheathTpl = findTemplateForSlot(com.morrow.glorymod.material.SlotRoles.SHEATH_SLOT);
+            if (sheathTpl != null) {
+                slotTemplates.putIfAbsent(com.morrow.glorymod.material.SlotRoles.SHEATH_SLOT, sheathTpl);
+            }
         }
         BlueprintManifest manifest = new BlueprintManifest(
                 BlueprintMigrations.CURRENT_VERSION, blueprintId, name == null || name.isBlank() ? "新图纸" : name,
@@ -328,7 +333,7 @@ public final class BlueprintEdits {
 
         BlueprintManifest m = bp.manifest();
         BlueprintManifest newManifest = new BlueprintManifest(m.formatVersion(), m.id(), m.name(), m.author(),
-                m.primaryWeaponType(), m.forms(), slotTemplates, m.requiredSlots(), paths, m.iconPng(), m.partTemplates());
+                m.primaryWeaponType(), m.forms(), slotTemplates, m.requiredSlots(), paths, m.iconPng(), m.partTemplates(), m.stowed());
         Blueprint out = new Blueprint(newManifest, entries, meshes, bp.animations());
         PartMeshData storedMesh = partMesh(out, partId).orElse(null);
         if (storedMesh != null) {
@@ -408,7 +413,7 @@ public final class BlueprintEdits {
         }
         BlueprintManifest nm = new BlueprintManifest(m.formatVersion(), m.id(), m.name(), clean,
                 m.primaryWeaponType(), m.forms(), m.slotTemplates(), m.requiredSlots(), m.parts(), m.iconPng(),
-                m.partTemplates());
+                m.partTemplates(), m.stowed());
         return Optional.of(new Blueprint(nm, bp.parts(), bp.meshes(), bp.animations()));
     }
 
@@ -528,7 +533,7 @@ public final class BlueprintEdits {
         BlueprintManifest m = bp.manifest();
         BlueprintManifest nm = new BlueprintManifest(m.formatVersion(), m.id(), m.name(), m.author(),
                 m.primaryWeaponType(), m.forms(), slotTemplates, m.requiredSlots(), List.copyOf(paths),
-                m.iconPng(), m.partTemplates());
+                m.iconPng(), m.partTemplates(), m.stowed());
         List<PartEntry> entries = new ArrayList<>(parts.size());
         for (BlueprintPart p : parts) {
             entries.add(new PartEntry("parts/" + p.id() + ".json", p));
@@ -718,7 +723,7 @@ public final class BlueprintEdits {
         Map<String, ResourceLocation> st = new LinkedHashMap<>(m.slotTemplates());
         st.putIfAbsent(slot, p.template());
         BlueprintManifest nm = new BlueprintManifest(m.formatVersion(), m.id(), m.name(), m.author(),
-                m.primaryWeaponType(), m.forms(), st, m.requiredSlots(), m.parts(), m.iconPng(), m.partTemplates());
+                m.primaryWeaponType(), m.forms(), st, m.requiredSlots(), m.parts(), m.iconPng(), m.partTemplates(), m.stowed());
         return Optional.of(new Blueprint(nm, out.parts(), out.meshes(), out.animations()));
     }
 
@@ -745,7 +750,7 @@ public final class BlueprintEdits {
         Map<String, ResourceLocation> st = new LinkedHashMap<>(m.slotTemplates());
         st.put(newSlot, templateId);
         BlueprintManifest nm = new BlueprintManifest(m.formatVersion(), m.id(), m.name(), m.author(),
-                m.primaryWeaponType(), m.forms(), st, m.requiredSlots(), m.parts(), m.iconPng(), m.partTemplates());
+                m.primaryWeaponType(), m.forms(), st, m.requiredSlots(), m.parts(), m.iconPng(), m.partTemplates(), m.stowed());
         return Optional.of(new Blueprint(nm, out.parts(), out.meshes(), out.animations()));
     }
 
@@ -901,7 +906,7 @@ public final class BlueprintEdits {
         }
         BlueprintManifest m = bp.manifest();
         BlueprintManifest nm = new BlueprintManifest(m.formatVersion(), m.id(), m.name(), m.author(),
-                m.primaryWeaponType(), m.forms(), m.slotTemplates(), List.copyOf(req), m.parts(), m.iconPng(), m.partTemplates());
+                m.primaryWeaponType(), m.forms(), m.slotTemplates(), List.copyOf(req), m.parts(), m.iconPng(), m.partTemplates(), m.stowed());
         return new Blueprint(nm, bp.parts(), bp.meshes(), bp.animations());
     }
 
@@ -990,8 +995,44 @@ public final class BlueprintEdits {
         forms.add(new BlueprintFormRef(formId, weaponType, Optional.of(animPath)));
         BlueprintManifest m = bp.manifest();
         BlueprintManifest nm = new BlueprintManifest(m.formatVersion(), m.id(), m.name(), m.author(),
-                m.primaryWeaponType(), List.copyOf(forms), m.slotTemplates(), m.requiredSlots(), m.parts(), m.iconPng(), m.partTemplates());
+                m.primaryWeaponType(), List.copyOf(forms), m.slotTemplates(), m.requiredSlots(), m.parts(), m.iconPng(), m.partTemplates(), m.stowed());
         return Optional.of(new Blueprint(nm, bp.parts(), bp.meshes(), animations));
+    }
+
+    /** docs/60 M5：设置/清除某形态的双持配置（dual=null 清除）；非法分组返回 empty。 */
+    public static Optional<Blueprint> withFormDual(Blueprint bp, ResourceLocation formId,
+                                                   com.morrow.glorymod.weapon.DualWield dual) {
+        if (bp == null || formId == null) {
+            return Optional.empty();
+        }
+        if (dual != null) {
+            List<String> allIds = new ArrayList<>();
+            for (PartEntry e : bp.parts()) {
+                allIds.add(e.part().id());
+            }
+            if (dual.validate(allIds) != null) {
+                return Optional.empty();
+            }
+        }
+        List<BlueprintFormRef> forms = new ArrayList<>();
+        boolean found = false;
+        for (BlueprintFormRef f : bp.manifest().forms()) {
+            if (f.formId().equals(formId)) {
+                found = true;
+                forms.add(new BlueprintFormRef(f.formId(), f.weaponType(), f.switchAnimation(),
+                        Optional.ofNullable(dual)));
+            } else {
+                forms.add(f);
+            }
+        }
+        if (!found) {
+            return Optional.empty();
+        }
+        BlueprintManifest m = bp.manifest();
+        BlueprintManifest nm = new BlueprintManifest(m.formatVersion(), m.id(), m.name(), m.author(),
+                m.primaryWeaponType(), List.copyOf(forms), m.slotTemplates(), m.requiredSlots(), m.parts(),
+                m.iconPng(), m.partTemplates(), m.stowed());
+        return Optional.of(new Blueprint(nm, bp.parts(), bp.meshes(), bp.animations()));
     }
 
     public static Optional<Blueprint> removeForm(Blueprint bp, ResourceLocation formId) {
@@ -1021,7 +1062,7 @@ public final class BlueprintEdits {
         animations.keySet().removeIf(k -> !usedAnims.contains(k));
         BlueprintManifest m = bp.manifest();
         BlueprintManifest nm = new BlueprintManifest(m.formatVersion(), m.id(), m.name(), m.author(),
-                m.primaryWeaponType(), List.copyOf(forms), m.slotTemplates(), m.requiredSlots(), m.parts(), m.iconPng(), m.partTemplates());
+                m.primaryWeaponType(), List.copyOf(forms), m.slotTemplates(), m.requiredSlots(), m.parts(), m.iconPng(), m.partTemplates(), m.stowed());
         return Optional.of(new Blueprint(nm, bp.parts(), bp.meshes(), animations));
     }
 
@@ -1036,7 +1077,10 @@ public final class BlueprintEdits {
         BlueprintManifest m = bp.manifest();
         ResourceLocation oldType = m.primaryWeaponType();
         WeaponTypeDef wt = GloryData.weaponType(weaponType);
-        List<String> allowedSlots = wt != null ? wt.effectiveSlots() : List.of();
+        List<String> allowedSlots = new ArrayList<>(wt != null ? wt.effectiveSlots() : List.of());
+        if (!allowedSlots.contains(com.morrow.glorymod.material.SlotRoles.SHEATH_SLOT)) {
+            allowedSlots.add(com.morrow.glorymod.material.SlotRoles.SHEATH_SLOT);
+        }
         Set<String> allowedSet = new HashSet<>(allowedSlots);
 
         // 必需槽位：以新模板核心槽位（含 grip）为主，仅额外保留旧必需里属于新模板合法槽位的项
@@ -1070,9 +1114,9 @@ public final class BlueprintEdits {
         List<BlueprintFormRef> forms = new ArrayList<>();
         for (BlueprintFormRef f : m.forms()) {
             if (f.formId().equals(oldType) && f.weaponType().equals(oldType)) {
-                forms.add(new BlueprintFormRef(weaponType, weaponType, f.switchAnimation()));
+                forms.add(new BlueprintFormRef(weaponType, weaponType, f.switchAnimation(), f.dual()));
             } else if (f.weaponType().equals(oldType) && f.switchAnimation().isEmpty()) {
-                forms.add(new BlueprintFormRef(f.formId(), weaponType, f.switchAnimation()));
+                forms.add(new BlueprintFormRef(f.formId(), weaponType, f.switchAnimation(), f.dual()));
             } else {
                 forms.add(f);
             }
@@ -1081,7 +1125,7 @@ public final class BlueprintEdits {
             forms.add(new BlueprintFormRef(weaponType, weaponType, Optional.empty()));
         }
         BlueprintManifest nm = new BlueprintManifest(m.formatVersion(), m.id(), m.name(), m.author(),
-                weaponType, List.copyOf(forms), slotTemplates, List.copyOf(req), m.parts(), m.iconPng(), m.partTemplates());
+                weaponType, List.copyOf(forms), slotTemplates, List.copyOf(req), m.parts(), m.iconPng(), m.partTemplates(), m.stowed());
         return Optional.of(new Blueprint(nm, bp.parts(), bp.meshes(), bp.animations()));
     }
 
@@ -1091,11 +1135,23 @@ public final class BlueprintEdits {
         }
         BlueprintManifest m = bp.manifest();
         BlueprintManifest nm = new BlueprintManifest(m.formatVersion(), m.id(), name.trim(), m.author(),
-                m.primaryWeaponType(), m.forms(), m.slotTemplates(), m.requiredSlots(), m.parts(), m.iconPng(), m.partTemplates());
+                m.primaryWeaponType(), m.forms(), m.slotTemplates(), m.requiredSlots(), m.parts(), m.iconPng(), m.partTemplates(), m.stowed());
         return Optional.of(new Blueprint(nm, bp.parts(), bp.meshes(), bp.animations()));
     }
 
     /** 更新蓝图自定义 2D 物品图标（Base64 PNG，空串表示清除）。调用方负责校验图片格式/尺寸/大小。 */
+    /** docs/60 M4：设置/清除蓝图入鞘展示（stowed = null 表示清除）。 */
+    public static Optional<Blueprint> withStowed(Blueprint bp, BlueprintStowed stowed) {
+        if (bp == null) {
+            return Optional.empty();
+        }
+        BlueprintManifest m = bp.manifest();
+        BlueprintManifest nm = new BlueprintManifest(m.formatVersion(), m.id(), m.name(), m.author(),
+                m.primaryWeaponType(), m.forms(), m.slotTemplates(), m.requiredSlots(), m.parts(), m.iconPng(),
+                m.partTemplates(), Optional.ofNullable(stowed));
+        return Optional.of(new Blueprint(nm, bp.parts(), bp.meshes(), bp.animations()));
+    }
+
     public static Optional<Blueprint> withIcon(Blueprint bp, String iconPng) {
         if (bp == null) {
             return Optional.empty();
@@ -1107,7 +1163,7 @@ public final class BlueprintEdits {
         }
         BlueprintManifest nm = new BlueprintManifest(m.formatVersion(), m.id(), m.name(), m.author(),
                 m.primaryWeaponType(), m.forms(), m.slotTemplates(), m.requiredSlots(), m.parts(), clean,
-                m.partTemplates());
+                m.partTemplates(), m.stowed());
         return Optional.of(new Blueprint(nm, bp.parts(), bp.meshes(), bp.animations()));
     }
 
@@ -1250,7 +1306,7 @@ public final class BlueprintEdits {
             paths.add(path);
         }
         BlueprintManifest nm = new BlueprintManifest(m.formatVersion(), m.id(), m.name(), m.author(),
-                m.primaryWeaponType(), m.forms(), m.slotTemplates(), m.requiredSlots(), List.copyOf(paths), m.iconPng(), m.partTemplates());
+                m.primaryWeaponType(), m.forms(), m.slotTemplates(), m.requiredSlots(), List.copyOf(paths), m.iconPng(), m.partTemplates(), m.stowed());
         return new Blueprint(nm, List.copyOf(entries), meshes, animations);
     }
 
@@ -1338,7 +1394,7 @@ public final class BlueprintEdits {
         return 1000;
     }
 
-    private static List<BlueprintPort> defaultPorts(PartTemplateDef tpl, float[] size) {
+    public static List<BlueprintPort> defaultPorts(PartTemplateDef tpl, float[] size) {
         List<String> names = tpl != null && !tpl.ports().isEmpty() ? tpl.ports() : List.of("base", "tip");
         List<BlueprintPort> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();

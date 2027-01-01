@@ -9,6 +9,7 @@ import com.morrow.glorymod.config.data.MaterialDef;
 import com.morrow.glorymod.config.data.GloryData;
 import com.morrow.glorymod.config.data.PartTemplateDef;
 import com.morrow.glorymod.geometry.MeshOps;
+import com.morrow.glorymod.geometry.ObjImporter;
 import com.morrow.glorymod.geometry.PartMeshData;
 import com.morrow.glorymod.net.payload.S2CNoticePayload;
 import com.morrow.glorymod.part.PartState;
@@ -60,7 +61,7 @@ public final class BlueprintService {
             case "add_part", "remove_part", "rename_part", "set_parent", "set_slot", "set_part_template", "set_transform",
                  "set_budget", "set_allow_floating", "link_parts", "clear_links",
                  "mesh_cube", "mesh_scale", "mesh_move_vertex", "mesh_extrude", "mesh_remove_face",
-                 "mesh_add_face", "mesh_add_edge_vertex" -> true;
+                 "mesh_add_face", "mesh_add_edge_vertex", "import_mesh" -> true;
             default -> false;
         };
     }
@@ -116,9 +117,19 @@ public final class BlueprintService {
         if (validForms.isEmpty()) {
             validForms.add(new BlueprintFormRef(bp.manifest().primaryWeaponType(), bp.manifest().primaryWeaponType(), Optional.empty()));
         }
+        List<String> allIds = new ArrayList<>();
+        for (var e : bp.parts()) {
+            allIds.add(e.part().id());
+        }
+        for (int i = 0; i < validForms.size(); i++) {
+            var f = validForms.get(i);
+            if (f.dual().isPresent() && f.dual().get().validate(allIds) != null) {
+                validForms.set(i, new BlueprintFormRef(f.formId(), f.weaponType(), f.switchAnimation(), Optional.empty()));
+            }
+        }
         var m = bp.manifest();
         var nm = new BlueprintManifest(m.formatVersion(), m.id(), m.name(), m.author(), m.primaryWeaponType(),
-                List.copyOf(validForms), m.slotTemplates(), m.requiredSlots(), m.parts(), m.iconPng(), m.partTemplates());
+                List.copyOf(validForms), m.slotTemplates(), m.requiredSlots(), m.parts(), m.iconPng(), m.partTemplates(), m.stowed());
         return new Blueprint(nm, bp.parts(), bp.meshes(), bp.animations());
     }
 
@@ -142,7 +153,7 @@ public final class BlueprintService {
     // ------------------------------------------------------------------ 结构化编辑操作
 
     public static void applyOp(ServerPlayer player, WeaponWorkbenchBlockEntity be, String op, String json) {
-        if (op == null || op.isEmpty() || op.length() > 32 || json == null || json.length() > 600_000) {
+        if (op == null || op.isEmpty() || op.length() > 32 || json == null || json.length() > 1_000_000) {
             return;
         }
         if (!canEdit(player, be)) {
@@ -192,9 +203,28 @@ public final class BlueprintService {
                 notice(player, "glory_forge.msg.bp_created", name, false);
                 return;
             }
+            case "set_base" -> {
+                // docs/60 M2（修订）：剑胚在组装阶段选择（每个台面会话一份），不写进蓝图，同一蓝图可换不同剑胚锻造
+                String raw = str(args, "baseId", "");
+                WorkbenchSession cur = be.session();
+                if (raw.isEmpty()) {
+                    be.setSession(cur.withBaseId(null));
+                    notice(player, "glory_forge.msg.base_cleared", "", false);
+                    return;
+                }
+                ResourceLocation baseId = rl(raw);
+                var baseDef = baseId == null ? null : com.morrow.glorymod.blueprint.WeaponBaseConfig.get(baseId);
+                if (baseDef == null || !WeaponBaseRules.matchesType(baseDef, cur.weaponType())) {
+                    notice(player, "glory_forge.msg.bp_edit_failed", "unknown_base", true);
+                    return;
+                }
+                be.setSession(cur.withBaseId(baseId));
+                notice(player, "glory_forge.msg.base_selected", baseDef.displayName(), false);
+                return;
+            }
             case "load_library_blueprint" -> {
                 String libJson = str(args, "json", "");
-                if (libJson.isEmpty() || libJson.length() > 500_000) {
+                if (libJson.isEmpty() || libJson.length() > 1_000_000) {
                     return;
                 }
                 Optional<Blueprint> libBp = BlueprintIO.fromJsonString(libJson);
@@ -207,6 +237,57 @@ public final class BlueprintService {
                 be.setSession(be.session().withBlueprint(b, parts)
                         .withHandAnchor(WorkbenchSession.defaultHandAnchorId(parts)));
                 notice(player, "glory_forge.msg.bp_restored", b.manifest().name(), false);
+                return;
+            }
+            case "lithograph_weapon" -> {
+                // docs/60 M1：战利品/成品 3D 武器 → 消耗武器 → 蓝图（记录网格/部件/材料/形态/握姿；不继承精修/品质）
+                if (!designTable) {
+                    notice(player, "glory_forge.msg.lithograph_failed", "not_design_table", true);
+                    return;
+                }
+                net.minecraft.world.item.ItemStack hand = player.getMainHandItem();
+                String pathBase = "relic_" + Long.toString(System.currentTimeMillis() & 0xFFFFFFFL, 36);
+                WeaponBlueprint.Result converted = WeaponBlueprint.fromWeaponStack(
+                        hand, pathBase, "", player.getGameProfile().getName());
+                if (!converted.ok()) {
+                    notice(player, "glory_forge.msg.lithograph_failed", converted.error(), true);
+                    return;
+                }
+                Blueprint bp = converted.blueprint();
+                byte[] encoded = com.morrow.glorymod.workbench.PaperPlans.encode(bp);
+                if (encoded == null || encoded.length > com.morrow.glorymod.workbench.PaperPlans.LIMIT) {
+                    notice(player, "glory_forge.msg.lithograph_failed", "too_large", true);
+                    return;
+                }
+                com.morrow.glorymod.weapon.WeaponMeshes wm = hand.get(com.morrow.glorymod.registry.ModDataComponents.WEAPON_MESHES.get());
+                List<PartState> fresh = BlueprintEdits.toPartStates(bp, List.of());
+                String anchor = wm == null || wm.handAnchorPartId() == null ? "" : wm.handAnchorPartId();
+                final String anchorCheck = anchor;
+                if (anchor.isEmpty() || fresh.stream().noneMatch(p -> p.partId().equals(anchorCheck))) {
+                    anchor = WorkbenchSession.defaultHandAnchorId(fresh);
+                }
+                TransformData pose = wm == null ? TransformData.IDENTITY : wm.handPoseOffset();
+                net.minecraft.world.item.ItemStack plan = com.morrow.glorymod.workbench.PaperPlans.createPlanItem(bp, anchor, pose);
+                if (plan == null) {
+                    notice(player, "glory_forge.msg.lithograph_failed", "too_large", true);
+                    return;
+                }
+                if (!player.isCreative()) {
+                    hand.shrink(1);
+                }
+                if (!player.getInventory().add(plan)) {
+                    player.drop(plan, false);
+                }
+                player.getInventory().setChanged();
+                for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+                    player.connection.send(new net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket(
+                            -2, 0, i, player.getInventory().getItem(i).copy()));
+                }
+                BlueprintLibrary.saveToLibrary(bp);
+                be.setSession(be.session().withBlueprint(bp, fresh)
+                        .withHandAnchor(anchor).withHandPoseOffset(pose));
+                BenchEffects.signal(be, BenchEffects.DONE);
+                notice(player, "glory_forge.msg.lithographed", bp.manifest().name(), false);
                 return;
             }
             case "set_part_material" -> {
@@ -268,7 +349,7 @@ public final class BlueprintService {
             }
             case "restore_snapshot" -> {
                 String snap = str(args, "snapshot", "");
-                if (snap.length() > 500_000) {
+                if (snap.length() > 1_000_000) {
                     return;
                 }
                 Optional<Blueprint> restoredOpt = BlueprintIO.fromJsonString(snap);
@@ -285,6 +366,34 @@ public final class BlueprintService {
                 List<PartState> parts = BlueprintEdits.toPartStates(restored, s.parts());
                 be.setSession(s.withBlueprint(restored, parts));
                 notice(player, "glory_forge.msg.bp_restored", "", false);
+                return;
+            }
+            case "set_stowed" -> {
+                // docs/60 M4：入鞘展示（挂点 + 相对姿态；anchor 为空/none 表示清除）
+                Blueprint cur = be.session().blueprint().orElse(null);
+                if (cur == null) {
+                    return;
+                }
+                String anchor = str(args, "anchor", "");
+                Blueprint next;
+                if (anchor.isBlank() || "none".equalsIgnoreCase(anchor)) {
+                    next = BlueprintEdits.withStowed(cur, null).orElse(cur);
+                } else {
+                    if (!BlueprintStowed.ANCHORS.contains(anchor)) {
+                        return;
+                    }
+                    TransformData t = new TransformData(
+                            fl(args, "px", 0f), fl(args, "py", 0f), fl(args, "pz", 0f),
+                            fl(args, "qx", 0f), fl(args, "qy", 0f), fl(args, "qz", 0f), fl(args, "qw", 1f),
+                            1f, 1f, 1f);
+                    if (!TransformData.isValid(t) || Math.abs(t.px()) > 4f || Math.abs(t.py()) > 4f
+                            || Math.abs(t.pz()) > 4f) {
+                        return;
+                    }
+                    next = BlueprintEdits.withStowed(cur, new BlueprintStowed(anchor, t)).orElse(cur);
+                }
+                WorkbenchSession ss = be.session();
+                be.setSession(ss.withBlueprint(next, ss.parts()));
                 return;
             }
             case "set_hand_anchor" -> {
@@ -317,7 +426,8 @@ public final class BlueprintService {
                     bpNow = BlueprintEdits.syncBlueprintFromParts(bpNow, np);
                 }
                 be.setSession(new WorkbenchSession(cs.blueprintId(), cs.weaponType(), cs.requiredSlots(), np,
-                        cs.phase(), cs.revision() + 1, Optional.ofNullable(bpNow), cs.handAnchorPartId(), cs.handPoseOffset()));
+                        cs.phase(), cs.revision() + 1, Optional.ofNullable(bpNow), cs.handAnchorPartId(), cs.handPoseOffset(),
+                        cs.baseId()));
                 notice(player, "glory_forge.msg.fills_cleared", "", false);
                 return;
             }
@@ -470,6 +580,28 @@ public final class BlueprintService {
                 yield fid == null ? Optional.empty() : BlueprintEdits.removeForm(bp, fid);
             }
             case "set_form_animation" -> applyFormAnimation(current, bp, args);
+            case "set_form_dual" -> {
+                // docs/60 M5：形态双持分组（enabled=false 清除；enabled=true 写 offhandParts/anchor/pose）
+                ResourceLocation fid = rl(str(args, "formId", ""));
+                if (fid == null) {
+                    yield Optional.empty();
+                }
+                if (!bool(args, "enabled", true)) {
+                    yield BlueprintEdits.withFormDual(bp, fid, null);
+                }
+                List<String> left = strList(args, "offhandParts");
+                String anchor = str(args, "offhandAnchorPartId", "");
+                TransformData pose = new TransformData(
+                        fl(args, "px", 0f), fl(args, "py", 0f), fl(args, "pz", 0f),
+                        fl(args, "qx", 0f), fl(args, "qy", 0f), fl(args, "qz", 0f), fl(args, "qw", 1f),
+                        1f, 1f, 1f);
+                if (!TransformData.isValid(pose) || Math.abs(pose.px()) > 4f || Math.abs(pose.py()) > 4f
+                        || Math.abs(pose.pz()) > 4f) {
+                    yield Optional.empty();
+                }
+                yield BlueprintEdits.withFormDual(bp, fid,
+                        new com.morrow.glorymod.weapon.DualWield(left, anchor, pose));
+            }
             case "set_primary_weapon" -> {
                 ResourceLocation wt = rl(str(args, "weaponType", ""));
                 if (wt == null || GloryData.weaponType(wt) == null) {
@@ -483,6 +615,7 @@ public final class BlueprintService {
             // 网格与 UV 操作
             case "mesh_cube", "mesh_scale", "mesh_move_vertex", "mesh_extrude", "mesh_remove_face",
                  "mesh_add_face", "mesh_face_group", "mesh_add_edge_vertex", "uv_set", "uv_atlas" -> applyMeshOp(bp, op, args);
+            case "import_mesh" -> applyImportMesh(bp, args);
 
             default -> Optional.empty();
         };
@@ -591,6 +724,34 @@ public final class BlueprintService {
     }
 
     /** 保存某形态的切换动画 JSON（tracks 关键帧 + durationTicks + commit_form 标记），服务端严格净化后写回蓝图。 */
+    /** docs/60 M6：外部导入（OBJ + 可选 PNG base64）→ 校验（服务端重跑 ObjImporter）→ 替换部件网格。 */
+    private static Optional<Blueprint> applyImportMesh(Blueprint bp, JsonObject args) {
+        String partId = str(args, "partId", "");
+        if (partId.isEmpty() || bp.partById(partId).isEmpty()) {
+            return Optional.empty();
+        }
+        String obj = str(args, "obj", "");
+        String pngB64 = str(args, "pngBase64", "");
+        byte[] png = null;
+        if (!pngB64.isEmpty()) {
+            if (pngB64.length() > 100_000) {
+                return Optional.empty();
+            }
+            try {
+                png = java.util.Base64.getDecoder().decode(pngB64);
+            } catch (IllegalArgumentException ex) {
+                return Optional.empty();
+            }
+        }
+        float targetLength = fl(args, "targetLength", ObjImporter.DEFAULT_TARGET_LENGTH);
+        boolean tintFromMaterial = bool(args, "tintFromMaterial", true);
+        ObjImporter.Result res = ObjImporter.importMesh(obj, png, targetLength, tintFromMaterial);
+        if (!res.ok()) {
+            return Optional.empty();
+        }
+        return BlueprintEdits.withPartMesh(bp, partId, res.mesh());
+    }
+
     private static Optional<Blueprint> applyFormAnimation(WorkbenchSession current, Blueprint bp, JsonObject args) {
         String fidStr = str(args, "formId", "");
         if (fidStr.isEmpty() || fidStr.length() > 128) {
@@ -656,14 +817,14 @@ public final class BlueprintService {
         List<BlueprintFormRef> forms = new ArrayList<>();
         for (BlueprintFormRef r : bp.manifest().forms()) {
             if (r.formId().equals(targetRef.formId())) {
-                forms.add(new BlueprintFormRef(r.formId(), r.weaponType(), Optional.of(animPath)));
+                forms.add(new BlueprintFormRef(r.formId(), r.weaponType(), Optional.of(animPath), r.dual()));
             } else {
                 forms.add(r);
             }
         }
         var m = bp.manifest();
         BlueprintManifest nm = new BlueprintManifest(m.formatVersion(), m.id(), m.name(), m.author(),
-                m.primaryWeaponType(), List.copyOf(forms), m.slotTemplates(), m.requiredSlots(), m.parts(), m.iconPng(), m.partTemplates());
+                m.primaryWeaponType(), List.copyOf(forms), m.slotTemplates(), m.requiredSlots(), m.parts(), m.iconPng(), m.partTemplates(), m.stowed());
         return Optional.of(new Blueprint(nm, bp.parts(), bp.meshes(), animations));
     }
 

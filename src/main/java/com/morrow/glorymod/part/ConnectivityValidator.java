@@ -18,12 +18,15 @@ public final class ConnectivityValidator {
     }
 
     public static boolean isConnected(List<PartState> parts) {
-        // 非魔法部件集合
+        // 非魔法部件集合；刀鞘（docs/60 M4）自身不要求被连通，但可作为连接桥梁（如刃与握柄都连到鞘上）
         Set<String> required = new HashSet<>();
-        Map<String, PartState> byId = new HashMap<>();
+        Set<String> nodes = new HashSet<>();
         for (PartState part : parts) {
-            byId.put(part.partId(), part);
-            if (!part.allowFloating()) {
+            if (part.allowFloating()) {
+                continue;
+            }
+            nodes.add(part.partId());
+            if (!com.morrow.glorymod.material.SlotRoles.isSheath(part)) {
                 required.add(part.partId());
             }
         }
@@ -31,9 +34,9 @@ public final class ConnectivityValidator {
             return true;
         }
 
-        // 无向邻接表（只考虑两端都在 required 的边）
+        // 无向邻接表（节点含非魔法部件与刀鞘，鞘可传递连通）
         Map<String, Set<String>> adj = new HashMap<>();
-        for (String id : required) {
+        for (String id : nodes) {
             adj.put(id, new HashSet<>());
         }
         for (PartState part : parts) {
@@ -41,7 +44,7 @@ public final class ConnectivityValidator {
                 continue;
             }
             for (PartLink link : part.links()) {
-                if (required.contains(link.toPart())) {
+                if (nodes.contains(link.toPart()) && !part.partId().equals(link.toPart())) {
                     adj.get(part.partId()).add(link.toPart());
                     adj.get(link.toPart()).add(part.partId());
                 }
@@ -61,7 +64,12 @@ public final class ConnectivityValidator {
                 }
             }
         }
-        return visited.size() == required.size();
+        for (String req : required) {
+            if (!visited.contains(req)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** 返回未连通的非魔法部件 id（调试用）。 */

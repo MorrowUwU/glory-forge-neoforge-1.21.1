@@ -6,6 +6,8 @@ import com.morrow.glorymod.config.GloryConfig;
 import com.morrow.glorymod.config.data.*;
 import com.morrow.glorymod.craft.CraftPacket.*;
 import com.morrow.glorymod.geometry.MeshJson;
+import com.morrow.glorymod.geometry.MeshOps;
+import com.morrow.glorymod.geometry.PartMeshData;
 import com.morrow.glorymod.material.*;
 import com.morrow.glorymod.net.NetGuards;
 import com.morrow.glorymod.part.*;
@@ -137,7 +139,7 @@ public final class CraftServer {
     private static String fmtComplexity(double c){return String.format(Locale.ROOT,"%.1f",c);}
     public static void open(ServerPlayer p,WeaponWorkbenchBlockEntity be,String kind,String part,String item){new CraftServer(p,be).show(kind,part,item);}
     private void show(String kind,String id,String name){
-        if(!Set.of("forge","rune","gem","polish","repair","replace","glow","sparkle").contains(kind))return;
+        if(!Set.of("forge","rune","gem","polish","repair","replace","glow","sparkle","reshape").contains(kind))return;
         boolean forge=kind.equals("forge");PartState part=part(id);
         if(forge?(bench==null||progress!=null||BlueprintService.isDesignTable(bench)):(!ready()||part==null)){result("请先选择部件或检查主手武器");return;}
         List<String> info=new ArrayList<>();
@@ -160,6 +162,7 @@ public final class CraftServer {
                 info.addFirst("修复后完整度约 -"+String.format(Locale.ROOT,"%.1f%%",loss*100f)+"（按修复比例；最大耐久不变，攻击等随完整度下降）");
                 info.addFirst("缺口 "+stack.getDamageValue()+"  ·  "+quote);}
             if(kind.equals("replace")){info.clear();for(var e:GloryData.materials().entrySet())if(PartMaterialRules.allowsMaterial(part,GloryData.partTemplate(part.templateId()),e.getKey(),e.getValue()))for(String form:e.getValue().items().keySet())MaterialCostRules.quoteForVolume(e.getValue(),form,part.budgetMb()).ifPresent(q->info.add(e.getKey()+"|"+form+"|"+e.getValue().displayName()+" · "+q.itemId().getPath()+" ×"+q.units()));}
+            if(kind.equals("reshape")){info.addFirst("同拓扑改形：长(Y)/宽(X)/厚(Z) 75%~125%，锥度 -50%~50%；铭文与宝石按面+位置跟随，不会错位；放大按体积补料，缩小不退料");}
             if(kind.equals("gem")){var def=GemCatalog.activeDefinitions(GloryConfig.GEM_DEFINITIONS.get()).get(ResourceLocation.tryParse(name));if(def==null)return;info.addFirst(WeaponRefineService.gemLabel(def.itemId())+" "+def.attributes());}
         }
         Save s=load();Trial resume=null;
@@ -271,7 +274,15 @@ public final class CraftServer {
         boolean gemKind=kind.equals("gem");
         // 宝石镶嵌无小游戏：忽略挑战模式/难度字段，确认放置后直接结算
         if(!gemKind && (q.mode()<0||q.mode()>4||q.difficulty()<0||q.difficulty()>2||q.point()<0))return;
-        if(forge?(bench==null||progress!=null):(!ready()||part==null))return;
+        if(forge?(bench==null||progress!=null):(!ready()||part==null)){result("请先选择部件或检查主手武器");return;}
+        if(kind.equals("reshape")){
+            // docs/60 M3：改动即结算（无小游戏）——校验幅度 → 重建网格 → 缩放 fills → 补料 → 重算属性与攻击距离
+            if(!PartReshape.valid(q.sx(),q.sy(),q.sz(),q.taper())){result("改形幅度无效：长/宽/厚需在 75%~125%，锥度 -50%~50%，且至少调整一项");return;}
+            Trial rt=new Trial("reshape",q.part(),"",0,0,0,player.getRandom().nextLong(),1,1,false,R);
+            rt.sx=q.sx();rt.sy=q.sy();rt.sz=q.sz();rt.taper=q.taper();
+            apply(rt,1f);
+            return;
+        }
         String runeArt="";int runeFace=0;float runeU=.5f,runeV=.5f;
         if(kind.equals("rune")||gemKind){
             // 与铭文一致的放置校验：目标面必须存在，面内归一化坐标 u/v 必须在 [0,1]
@@ -403,6 +414,7 @@ public final class CraftServer {
         PartState p=part(t.part);if(p==null)return;Finish f=p.finish();PartState changed=p;Item refund=null;
         List<PartState> parts=new ArrayList<>(progress.parts());
         String resultOverride=null;
+        WeaponMeshes pendingMeshes=null;
         switch(t.kind){
             case "rune" -> {
                 if(t.slot<0||t.slot>=R.runes.length)return;
@@ -492,9 +504,49 @@ public final class CraftServer {
                 cost(quote.itemId().toString(),quote.units());
                 resultOverride="更换材料完成 · 打磨/宝石/铭文已清除";
             }
+            case "reshape" -> {
+                // docs/60 M3：同拓扑改形只挪顶点（顶点数/面索引不变），铭文/宝石/瑕疵按面索引+面内 uv 自动跟随
+                WeaponMeshes wm=stack.get(ModDataComponents.WEAPON_MESHES.get());
+                String meshKey=null,meshJson=null;
+                if(wm!=null){
+                    if(wm.meshes().containsKey(p.meshId()))meshKey=p.meshId();
+                    String alt="meshes/"+p.partId()+".json";
+                    if(meshKey==null&&wm.meshes().containsKey(alt))meshKey=alt;
+                    if(meshKey!=null)meshJson=wm.meshes().get(meshKey);
+                }
+                PartMeshData oldMesh=null;
+                if(meshJson!=null){
+                    try{oldMesh=MeshJson.fromJson(com.google.gson.JsonParser.parseString(meshJson).getAsJsonObject()).orElse(null);}catch(RuntimeException ignored){}
+                }
+                if(oldMesh==null){result("缺少部件网格数据，无法改形");return;}
+                PartMeshData newMesh=MeshOps.reshape(oldMesh,t.sx,t.sy,t.sz,t.taper).orElse(null);
+                if(newMesh==null){result("改形失败：超出可变形范围");return;}
+                double oldVol=MeshOps.volume(oldMesh),newVol=MeshOps.volume(newMesh);
+                double ratio=oldVol>1e-9?newVol/oldVol:1.0;
+                List<MaterialFill> newFills=PartReshape.scaleFills(p.fills(),ratio);
+                int newBudget=PartReshape.newBudget(p.budgetMb(),newFills,com.morrow.glorymod.blueprint.BlueprintEdits.MAX_BUDGET_MB);
+                if(newBudget<0){result("改形后体积超出部件预算上限");return;}
+                Map<String,String> meshes=new LinkedHashMap<>(wm.meshes());
+                meshes.put(meshKey,MeshJson.toJson(p.meshId(),newMesh).toString());
+                pendingMeshes=new WeaponMeshes(Map.copyOf(meshes),wm.materialLooks(),wm.handAnchorPartId(),wm.handPoseOffset());
+                List<PartReshape.Need> needs=PartReshape.extraNeeds(p.fills(),newFills);
+                for(PartReshape.Need need:needs)cost(need.item().toString(),need.units());
+                changed=p.withFills(newFills).withBudgetMb(newBudget)
+                        .withMeshSize(PartReshape.scaleMeshSize(p.meshSize(),t.sx,t.sy,t.sz));
+                StringBuilder sb=new StringBuilder("改形完成 · 长×").append(fmt(t.sy)).append(" 宽×").append(fmt(t.sx))
+                        .append(" 厚×").append(fmt(t.sz));
+                if(Math.abs(t.taper)>1e-4f)sb.append(" 锥度").append(t.taper>0?"+":"").append(fmt(t.taper));
+                if(!needs.isEmpty()){
+                    List<String> costTxt=new ArrayList<>();
+                    for(PartReshape.Need need:needs){Item it=item(need.item().toString());costTxt.add((it==Items.AIR?need.item().toString():Component.translatable(it.getDescriptionId()).getString())+" ×"+need.units());}
+                    sb.append(player.isCreative()?" · 补料(创造免) ":" · 补料 ").append(String.join("、",costTxt));
+                }
+                resultOverride=sb.toString();
+            }
             default -> {return;}
         }
         if(!enough())return;
+        if(pendingMeshes!=null)stack.set(ModDataComponents.WEAPON_MESHES.get(),pendingMeshes);
         if(!t.kind.equals("repair"))parts.set(parts.indexOf(p),changed);
         boolean broken=Care.broken(stack);
         if(!WeaponRefineService.commitParts(player,stack,parts))return;

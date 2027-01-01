@@ -2,6 +2,7 @@ package com.morrow.glorymod.registry;
 
 import com.morrow.glorymod.GloryForge;
 import com.morrow.glorymod.item.RuneInkItem;
+import com.morrow.glorymod.item.WeaponBaseItem;
 import com.morrow.glorymod.item.RunePenItem;
 import com.morrow.glorymod.part.RuneTuning;
 import com.morrow.glorymod.weapon.ModularWeaponItem;
@@ -69,6 +70,10 @@ public final class ModItems {
     /** 打磨可选道具（占位贴图）：每次打磨消耗 1 个，提高随机品质落在高品质区间的概率。 */
     public static final DeferredItem<Item> POLISH_POWDER =
             ITEMS.register("polish_powder", () -> new Item(new Item.Properties().stacksTo(64)));
+
+    /** 剑胚物品占位（docs/60 M2 修订二）：同物品 + WEAPON_BASE_ID 组件区分剑胚；数值来自 config/glory_bases.json。 */
+    public static final DeferredItem<WeaponBaseItem> WEAPON_BASE =
+            ITEMS.register("weapon_base", () -> new WeaponBaseItem(new Item.Properties().stacksTo(64)));
 
     private ModItems() {
     }
