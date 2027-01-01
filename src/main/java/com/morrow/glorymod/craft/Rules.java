@@ -63,6 +63,13 @@ public final class Rules {
                 if(r.runeAffixEnabled==null||r.runeAffixEnabled.length!=3) r.runeAffixEnabled=d.runeAffixEnabled;
                 if(r.runeAffixPool==null) r.runeAffixPool=d.runeAffixPool;
                 if(!(r.sheathWeightFactor>=0.05f&&r.sheathWeightFactor<=2f)) r.sheathWeightFactor=d.sheathWeightFactor;
+                // v1→v2（docs/72）：普通难度传送阵默认从「路外可选」改为「主路线必经」；仍等于旧默认 {true,false,false} 时升级，自定义过的不动
+                if(r.configVersion<2){
+                    if(r.runePortalOptional!=null&&r.runePortalOptional.length==3
+                            &&r.runePortalOptional[0]&&!r.runePortalOptional[1]&&!r.runePortalOptional[2])
+                        r.runePortalOptional=new boolean[]{false,false,false};
+                    r.configVersion=2;
+                }
             }
             if(r!=null && r.caps.length==3 && r.caps[0]>0 && r.caps[0]<=r.caps[1] && r.caps[1]<1 && r.caps[2]==1 && r.runes.length>0 && r.runes.length<=16 && r.periodMs>500 && r.complexityPerHit>0 && r.partsPerHit>0 && r.maxBaseHits>=2 && r.complexityPeriodMs>=0 && r.complexityWindowFactor>=0 && r.overchargePerHit>=0 && r.maxExtraGroups>=1 && r.maxQuality>=1 && r.good>=r.perfect && r.perfect>0 && r.decayAt>0 && r.polishMs>0 && r.mazeMs>0 && r.retryCap>0 && r.polishSlots>0 && r.durabilityLock>=1 && r.switchCost>=0 && r.mazeFacesStep>0 && r.facesPerLevel>0 && r.minPeriodMs>0 && r.extraHits>0 && r.minimumIntegrity>=0 && r.minimumIntegrity<=1 && r.guarantee<r.floor && r.polishGain>=0 && r.polishImproveScale>=0 && r.polishMax>0 && r.polishCost!=null && r.polishChargePerDurability>=0 && r.polishChargePerHit>=0
                 && r.polishQualitySigma>0 && r.polishQualityMin>0 && r.polishQualityMin<=1 && r.polishQualityMean>=r.polishQualityMin && r.polishQualityMean<=1
@@ -82,8 +89,8 @@ public final class Rules {
         } catch(Exception ex){com.morrow.glorymod.GloryForge.LOGGER.warn("工艺配置读取失败",ex);}
         return defaults;
     }
-    /** 配置版本：0/缺失=旧版配置（load 时做默认值迁移）；1=docs/70 起。 */
-    public int configVersion=1;
+    /** 配置版本：0/缺失=旧版配置（load 时做默认值迁移）；1=docs/70；2=docs/72 起（普通传送阵默认改必经）。 */
+    public int configVersion=2;
     public float[] caps={.7f,.9f,1};
     public float guarantee=.2f, floor=.25f, masterQuality=1, expertQuality=.85f;
     /** extra 目前用烈焰棒占位，后续换成昂贵材料只改此配置；追加锤每组额外消耗 1 个并追加 extraHits 锤。 */
@@ -116,9 +123,9 @@ public final class Rules {
      *  - runeNumberNextOnly：符眼只给「下一个」标数字/高亮，其余未点亮符眼只画暗色小点（客户端表现）；
      *  - runeUndos：每局免费回刀次数（-1=不限），踩回上一步与 Z 键共用次数；用尽后仍可回刀，但每次记一次刻歪；
      *  - runeFogRadius：迷雾视野半径（0=全图可见，默认关闭：迷雾探索会大幅超出 par 步数而压低品质，作为自选硬核项），只显示已刻路径周围该半径内的格；
-     *  - runeIceCount：冰面滑行格数量，进入后沿方向滑到不能再滑（只摆在见证路径之外）；
+     *  - runeIceCount：冰面滑行格数量，进入后沿方向滑到不能再滑（docs/72 起优先摆在见证路径的直线段上）；
      *  - runeFreeEyeOrder：符眼顺序不限，点全所有符眼才放行出口（极限默认开启）；
-     *  - runeGateCount：封印格数量（docs/71），只摆在见证路径之外，点亮 next ≥ gateNeed 个符眼后解封；
+     *  - runeGateCount：封印格数量（docs/71/72），优先摆在见证路径上当「区域封印」（需求=到达前已点亮的符眼数），点亮 next ≥ gateNeed 个符眼后解封；
      *  - runeAffixEnabled：是否每局随机抽 1 条词缀（docs/71，按难度；极限默认开启）；
      *  - runeAffixPool：词缀池（逗号分隔：mist 迷雾 / no_undo 无回刀 / free_order 符眼乱序 / ice 冰面+1 / portal_lock 传送阵锁定 / tight_steps 步数零容差），
      *    与当前难度已有规则重复的词缀会被自动跳过；mist 默认不在池中（迷雾探索会大幅超出 par 步数而压低品质，需要时自行加回）。 */
@@ -132,12 +139,13 @@ public final class Rules {
     public String runeAffixPool="no_undo,free_order,ice,portal_lock,tight_steps";
     /** 灵纹迷宫传送阵（docs/67）：按难度 [普通,困难,极限]
      *  - runePortalPairs：传送阵对数（普通 1 / 困难 1 / 极限 2）；
-     *  - runePortalOptional：该难度传送阵放在见证路径之外作「可选捷径」，par 仍按不传送计（普通）；
+     *  - runePortalOptional：该难度传送阵放在见证路径之外作「可选捷径」，par 仍按不传送计（默认关闭，普通现为必经）；
      *  - runePortalLock：符眼全部点亮后传送阵才激活（极限）；
      *  - runePortalDecoy：第二对为单向诱饵 A→B，不在见证路径上（极限）；
      *  - runePortalMinSkip / runePortalMaxSkip：必需的传送至少/至多跳过多少步（必经难度）。 */
     public int[] runePortalPairs={1,1,2};
-    public boolean[] runePortalOptional={true,false,false};
+    /** docs/72 生成算法 v2：普通难度不再把传送阵放在路外当「可选捷径」（par 不含它、踩了也不加分，实际没人用），改为三档都在主路线上必经；可选模式仅保留给自定义配置。 */
+    public boolean[] runePortalOptional={false,false,false};
     public boolean[] runePortalLock={false,false,true};
     public boolean[] runePortalDecoy={false,false,true};
     public int runePortalMinSkip=4, runePortalMaxSkip=12;

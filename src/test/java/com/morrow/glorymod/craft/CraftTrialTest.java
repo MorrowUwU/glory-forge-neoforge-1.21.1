@@ -25,20 +25,32 @@ class CraftTrialTest {
         check(t.accept(dir, t.time + 150, r), "rune step should be accepted: " + t.feedback);
     }
 
-    /** 沿生成器给出的见证路线（solution）走完刻盘：必须零错误、步数等于标准步数并收笔；传送跳跃处验证自动落点。 */
+    /**
+     * 沿生成器给出的见证路线（solution）走完刻盘：必须零错误、步数等于标准步数并收笔。
+     * 传送跳跃与冰面滑行都会「一次输入前进多格」：走到目标格时若已因传送/滑行到达就跳过，
+     * 否则从当前位置朝目标格走一步，并检查落点仍在见证路线的后续位置上。
+     */
     private static void solve(Trial t, Rules r) {
         int[] path = t.solution;
         check(path != null && path.length >= 2, "board has a witness path");
         assertEquals(t.par, path.length - 1, "par equals witness path steps");
-        for (int i = 1; i < path.length; i++) {
-            int a = path[i - 1], b = path[i];
+        if (t.position == path[0]) {
+            // 正常情况：起点没有立刻被传送/滑动
+        }
+        int i = 1;
+        while (i < path.length) {
+            int b = path[i];
+            if (t.position == b) { i++; continue; } // 已由传送或冰面滑行到达
+            int a = path[i - 1];
+            check(t.position == a, "walker stands on the previous witness cell before moving (i=" + i + ")");
             int dc = b % t.cols - a % t.cols, dr = b / t.cols - a / t.cols;
-            if (Math.abs(dc) + Math.abs(dr) == 1) {
-                int dir = dr < 0 ? 0 : dc > 0 ? 1 : dr > 0 ? 2 : 3;
-                move(t, dir, r);
-            } else {
-                check(t.position == b, "teleport jump lands on the paired cell: " + a + " -> " + b);
-            }
+            check(Math.abs(dc) + Math.abs(dr) == 1, "adjacent witness step unless already landed (i=" + i + ")");
+            int dir = dr < 0 ? 0 : dc > 0 ? 1 : dr > 0 ? 2 : 3;
+            move(t, dir, r);
+            int landed = -1;
+            for (int j = i; j < path.length; j++) if (path[j] == t.position) { landed = j; break; }
+            check(landed >= 0, "after a move (ice slide / teleport) the walker stays on the witness path (i=" + i + ", pos=" + t.position + ")");
+            i = landed + 1; // 滑行/传送可能一次前进了多格，直接跳到落点的下一格继续
         }
         check(t.done, "witness path reaches goal with all eyes lit");
         check(t.errors == 0, "witness path takes no error");
@@ -309,7 +321,8 @@ class CraftTrialTest {
         for (int d = 0; d < 3; d++) {
             int n = 9 + 2 * d, eyes = 3 + d;
             int minLen = Math.round(r.runePathMin * n), maxLen = Math.round(r.runePathMax * n);
-            for (int seed = 0; seed < 120; seed++) {
+            int seedsWithAllIceOnPath = 0, iceOnPathTotal = 0, iceTotal = 0, seeds = 120;
+            for (int seed = 0; seed < seeds; seed++) {
                 Trial t = trial("rune", d, seed, r);
                 assertEquals(n, t.cols, "maze size follows difficulty");
                 assertEquals(n * n, t.grid.length, "grid is n*n");
@@ -394,7 +407,7 @@ class CraftTrialTest {
                 int wantPairs = r.runePortalPairs[d];
                 assertEquals(wantPairs, t.portalCount(), "portal pair count follows difficulty");
                 check(t.portalOneWay != null && t.portalOneWay.length == wantPairs, "one-way flags match pair count");
-                assertEquals(r.runePortalLock[d], t.portalLock, "lock flag follows difficulty");
+                assertEquals(r.runePortalLock[d] || "portal_lock".equals(t.affix), t.portalLock, "lock flag follows difficulty + affix");
                 for (int p = 0; p < wantPairs; p++) {
                     int pa = t.portals[p * 2], pb = t.portals[p * 2 + 1];
                     check(pa >= 0 && pa < n * n && pb >= 0 && pb < n * n && pa != pb, "portal endpoints in range and distinct");
@@ -411,13 +424,17 @@ class CraftTrialTest {
                 check(path != null && path.length == t.par + 1, "solution length matches par");
                 check(path[0] == start && path[path.length - 1] == goal, "solution spans start..goal");
                 boolean[] used = new boolean[n * n];
-                int seenEyes = 0, jumps = 0, jumpPos = -1;
+                int seenEyes = 0, jumps = 0, jumpPos = -1, gatesOnPath = 0, iceOnPath = 0;
                 for (int i = 0; i < path.length; i++) {
                     int cell = path[i];
                     check(cell >= 0 && cell < n * n && !used[cell], "solution is a simple path");
-                    check(t.grid[cell] != Trial.ICE, "ice cells never sit on the witness path");
-                    assertEquals(0, t.gateNeedAt(cell), "gates never sit on the witness path");
                     used[cell] = true;
+                    int gateNeed = t.gateNeedAt(cell);
+                    if (gateNeed > 0) {
+                        gatesOnPath++;
+                        check(seenEyes >= gateNeed, "a gate on the witness path is already unlocked when reached");
+                    }
+                    if (t.grid[cell] == Trial.ICE) iceOnPath++;
                     if (i > 0) {
                         int a = path[i - 1];
                         int ac = a % n, ar = a / n, cc = cell % n, cr = cell / n;
@@ -438,7 +455,11 @@ class CraftTrialTest {
                     }
                 }
                 assertEquals(eyes, seenEyes, "solution passes every eye");
-                if (d == 0) {
+                assertEquals(gateCells, gatesOnPath, "docs/72: every gate sits on the witness route");
+                iceTotal += iceCells;
+                iceOnPathTotal += iceOnPath;
+                if (d > 0 && iceCells > 0 && iceOnPath == iceCells) seedsWithAllIceOnPath++;
+                if (r.runePortalOptional[d]) {
                     check(jumps == 0, "optional portal stays off the witness path");
                     for (int p = 0; p < wantPairs; p++) {
                         check(!used[t.portals[p * 2]] && !used[t.portals[p * 2 + 1]], "optional portal cells are not carved by the witness path");
@@ -446,21 +467,39 @@ class CraftTrialTest {
                 } else {
                     check(jumps == 1, "required portal is used exactly once by the witness path");
                     int plain = plainDistance(t.walls, n, start, goal);
-                    check(plain - t.par >= r.runePortalMinSkip, "required portal skips at least minSkip steps: " + plain + " -> " + t.par);
-                    if (d >= 1) {
-                        for (int e = 0; e < 2; e++) check(used[t.portals[e]], "main portal cells are carved along the solution");
-                    }
-                    if (d == 2) {
+                    int skip = plain - t.par;
+                    check(skip >= r.runePortalMinSkip && skip <= r.runePortalMaxSkip,
+                            "required portal skips within [minSkip,maxSkip]: " + plain + " -> " + t.par);
+                    for (int e = 0; e < 2; e++) check(used[t.portals[e]], "main portal cells are carved along the solution");
+                    if (wantPairs >= 2) {
                         check(!t.portalOneWay[0] && t.portalOneWay[1], "second pair is one-way");
                         check(!used[t.portals[2]] && !used[t.portals[3]], "decoy pair stays off the witness path");
-                        for (int i = 0; i < path.length; i++) {
-                            if (t.grid[path[i]] >= 4 && t.grid[path[i]] < Trial.ICE) check(i < jumpPos, "locked portal is entered only after every eye is lit");
+                        int decoyIn = t.portals[2];
+                        boolean touches = false;
+                        int dxx = decoyIn % n, dyy = decoyIn / n;
+                        for (int dir = 0; dir < 4 && !touches; dir++) {
+                            if ((t.walls[decoyIn] & (1 << dir)) != 0) continue;
+                            int nx = dxx + dx[dir], ny = dyy + dy[dir];
+                            if (nx < 0 || ny < 0 || nx >= n || ny >= n) continue;
+                            if (used[ny * n + nx]) touches = true;
                         }
+                        check(touches, "docs/72: decoy entry C sits right beside the witness path");
                     } else {
                         check(!t.portalOneWay[0], "main portal pair is two-way");
                     }
+                    if (t.portalLock) {
+                        for (int i = 0; i < path.length; i++) {
+                            if (t.grid[path[i]] >= 4 && t.grid[path[i]] < Trial.ICE) check(i < jumpPos, "locked portal is entered only after every eye is lit");
+                        }
+                    }
                 }
                 check(t.par >= minLen && t.par <= maxLen, "par in target range [" + minLen + "," + maxLen + "]: " + t.par);
+            }
+            if (d > 0) {
+                check(iceTotal > 0 && iceOnPathTotal * 10 >= iceTotal * 7,
+                        "docs/72: most ice cells sit on the witness route (" + iceOnPathTotal + "/" + iceTotal + ")");
+                check(seedsWithAllIceOnPath * 10 >= seeds * 8,
+                        "docs/72: at least 80% of runs have all ice on the witness route (" + seedsWithAllIceOnPath + "/" + seeds + ")");
             }
         }
     }

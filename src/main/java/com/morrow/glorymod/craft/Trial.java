@@ -240,14 +240,28 @@ public final class Trial {
                 if(k<0||path[k]!=A||path[k+1]!=B||secondJump(path,n,k))continue;
                 int[] portals; boolean[] oneWay;
                 if(decoy){
+                    // 诱饵单向 C→D（docs/72）：C 必须紧挨见证路径（玩家在主路线上就能看见/一脚踩到，才可能中招），
+                    // D 放在离 C 至少 4 格的路径外位置；加入后必须不改变含主传送阵的最短路（p2 与 path 相同）。
                     boolean[] onPath=new boolean[n*n];
                     for(int c:plain)onPath[c]=true;
-                    int[] off=new int[n*n]; int oc=0;
-                    for(int c=0;c<n*n;c++)if(!onPath[c]&&c!=A&&c!=B)off[oc++]=c;
-                    if(oc<2)continue;
+                    boolean[] onWitness=new boolean[n*n]; for(int c:path)onWitness[c]=true;
+                    for(int c:path)onPath[c]=true;
+                    int[] near=new int[n*n], off=new int[n*n]; int nc=0, oc=0;
+                    for(int c=0;c<n*n;c++){
+                        if(onPath[c]||c==A||c==B)continue;
+                        off[oc++]=c;
+                        int cx=c%n, cy=c/n;
+                        for(int d=0;d<4;d++){
+                            if((walls[c]&(1<<d))!=0)continue;
+                            int nx=cx+DX[d], ny=cy+DY[d];
+                            if(nx<0||ny<0||nx>=n||ny>=n)continue;
+                            if(onWitness[ny*n+nx]){near[nc++]=c;break;}
+                        }
+                    }
+                    if(nc==0||oc<2)continue;
                     int[] dec=null;
-                    for(int tr=0;tr<120&&dec==null;tr++){
-                        int da=off[rnd.nextInt(oc)], db=off[rnd.nextInt(oc)];
+                    for(int tr=0;tr<240&&dec==null;tr++){
+                        int da=near[rnd.nextInt(nc)], db=off[rnd.nextInt(oc)];
                         if(da==db||manhattan(da,db,n)<4)continue;
                         int[] p2=bfsPathWithPortals(walls,n,s,g,new int[]{A,B,da,db},new boolean[]{false,true});
                         if(p2!=null&&Arrays.equals(p2,path))dec=new int[]{da,db};
@@ -452,30 +466,68 @@ public final class Trial {
         next=0; errors=0; steps=0; time=0; done=false;
     }
 
-    /** 在见证路径之外随机放置封印格（docs/71）：gateNeed[cell]=ng 表示点亮至少 ng 个符眼后才可进入；不占解法路径。 */
+    /**
+     * 封印格（docs/72 生成算法 v2）：优先摆在见证路径上作为「区域封印」——
+     * 需求 need = 沿路径走到该格之前已经点亮的符眼数（1,2,4…），按见证路径走时到达即已解封；
+     * 但玩家若想抄近路/乱序冲过去会被挡住，每局必定出现在主路线上，不再随机丢在没人去的支路。
+     * 某档需求在路径上找不到可用走道格时，才回退到路径外的走廊格（优先非死胡同）。
+     */
     private void placeGates(Rules rules,int diff,int[] path,int eyes){
         int count=Math.max(0,Math.min(24,at(rules.runeGateCount,diff,0)));
         if(count<=0||grid==null||eyes<=0)return;
         int total=grid.length;
         int[] walls=this.walls; int n=cols;
-        boolean[] reserved=new boolean[total];
-        if(path!=null)for(int c:path)if(c>=0&&c<total)reserved[c]=true;
-        if(portals!=null)for(int c:portals)if(c>=0&&c<total)reserved[c]=true;
-        // 优先放在岔路/走廊（至少两个可走邻格）：摆在死胡同尽头只会封住一个本来就没人去的格子，没有取舍意义；
-        // 主候选（非尽头）随机打乱后先用，只有数量不够时才用死胡同补，不能把两类混在一起洗牌。
-        int[] primary=new int[total], secondary=new int[total]; int pc=0, sc=0;
-        for(int i=0;i<total;i++){
-            if(grid[i]!=OPEN||reserved[i]||gateNeed[i]>0)continue;
-            if(openNeighbors(walls,n,i)>=2)primary[pc++]=i; else secondary[sc++]=i;
-        }
+        int[] levels=new int[count];
+        for(int k=0;k<count;k++)levels[k]=Math.max(1,Math.min(eyes,1+k*eyes/Math.max(1,count)));
         Random rnd=new Random(seed^0x6A7E5EA1L^(diff*0x9E3779B9L));
-        for(int i=pc-1;i>0;i--){int j=rnd.nextInt(i+1);int t=primary[i];primary[i]=primary[j];primary[j]=t;}
-        for(int i=sc-1;i>0;i--){int j=rnd.nextInt(i+1);int t=secondary[i];secondary[i]=secondary[j];secondary[j]=t;}
-        int placed=Math.min(count,pc+sc);
-        for(int i=0;i<placed;i++){
-            int cell=i<pc?primary[i]:secondary[i-pc];
-            int need=Math.max(1,Math.min(eyes,1+i*eyes/Math.max(1,placed)));
-            gateNeed[cell]=need;
+        boolean[] done=new boolean[count];
+        if(path!=null&&path.length>=3){
+            int L=path.length-1;
+            int[] prefix=new int[path.length];
+            int seenEyes=0;
+            for(int i=0;i<path.length;i++){
+                prefix[i]=seenEyes;
+                int c=path[i];
+                if(c>=0&&c<total&&grid[c]>=EYE&&grid[c]<ICE)seenEyes++;
+            }
+            for(int k=0;k<count;k++){
+                int need=levels[k];
+                int[] cand=new int[path.length]; int cc=0;
+                for(int i=1;i<L;i++){
+                    int c=path[i];
+                    if(prefix[i]!=need||grid[c]!=OPEN||portalPairOf(c)>=0||gateNeed[c]>0)continue;
+                    cand[cc++]=c;
+                }
+                if(cc==0){ // 该档位没有「刚好点亮 need 个符眼后」的走道格：退而求其次放在已点亮更多符眼之后（仍满足需求，且仍在主路线上）
+                    for(int i=1;i<L;i++){
+                        int c=path[i];
+                        if(prefix[i]<need||grid[c]!=OPEN||portalPairOf(c)>=0||gateNeed[c]>0)continue;
+                        cand[cc++]=c;
+                    }
+                }
+                if(cc==0)continue;
+                int cell=cand[rnd.nextInt(cc)];
+                gateNeed[cell]=need; done[k]=true;
+            }
+        }
+        // 回退：路径外走廊格（优先非死胡同），补上路径上没放成的那些档位
+        int missing=0; for(boolean d:done)if(!d)missing++;
+        if(missing>0){
+            boolean[] reserved=new boolean[total];
+            if(path!=null)for(int c:path)if(c>=0&&c<total)reserved[c]=true;
+            if(portals!=null)for(int c:portals)if(c>=0&&c<total)reserved[c]=true;
+            int[] primary=new int[total], secondary=new int[total]; int pc=0, sc=0;
+            for(int i=0;i<total;i++){
+                if(grid[i]!=OPEN||reserved[i]||gateNeed[i]>0)continue;
+                if(openNeighbors(walls,n,i)>=2)primary[pc++]=i; else secondary[sc++]=i;
+            }
+            shufflePrefix(primary,pc,rnd); shufflePrefix(secondary,sc,rnd);
+            int room=pc+sc, idx=0;
+            for(int k=0;k<count&&idx<room;k++){
+                if(done[k])continue;
+                int cell=idx<pc?primary[idx]:secondary[idx-pc];
+                gateNeed[cell]=levels[k]; idx++;
+            }
         }
     }
 
@@ -490,20 +542,110 @@ public final class Trial {
         }
         return cnt;
     }
+    private static void shufflePrefix(int[] a,int len,Random rnd){
+        for(int i=len-1;i>0;i--){int j=rnd.nextInt(i+1);int t=a[i];a[i]=a[j];a[j]=t;}
+    }
+    /** 见证路径上该格是否普通走道（非起点/符眼/终点/传送阵/封印/冰面）。 */
+    private boolean plainPathCell(int cell){
+        return cell>=0&&cell<grid.length&&grid[cell]==OPEN&&portalPairOf(cell)<0&&gateNeedAt(cell)==0;
+    }
+    private static int dirBetween(int a,int b,int n){
+        int dc=b%n-a%n, dr=b/n-a/n;
+        if(dc==1&&dr==0)return 1;
+        if(dc==-1&&dr==0)return 3;
+        if(dc==0&&dr==1)return 2;
+        if(dc==0&&dr==-1)return 0;
+        return -1;
+    }
+    /** 从 cell 沿方向 d 再走一步，冰面滑行是否会停住（墙/边界/特殊格/传送阵/封印/旧痕），而不是滑进路外的普通走道。 */
+    private boolean iceStopsAt(int cellIdx,int cell,int d,int n,boolean[] onPath){
+        int cx=cell%n, cy=cell/n, nx=cx+DX[d], ny=cy+DY[d];
+        if(nx<0||ny<0||nx>=n||ny>=n)return true;
+        if((walls[cell]&(1<<d))!=0)return true;
+        int ac=ny*n+nx;
+        if(grid[ac]!=OPEN)return true;
+        if(gateNeedAt(ac)>0||portalPairOf(ac)>=0)return true;
+        return onPath!=null&&onPath[ac];
+    }
 
-    /** 在见证路径之外随机放置冰面滑行格（docs/70/71），不影响已保证的解法；extra 为词缀追加数量。 */
+    /**
+     * 冰面滑行格（docs/72 生成算法 v2）：优先放在见证路径的直线段上——
+     * 每段找 ≥3 格同向的普通走道（a…b），把 a+1 起至多 b-a-1 格设为冰面，
+     * 滑行会从 a 一路沿该直线滑到普通走道 b 停下，滑过的格子本来就计入 par，不会破坏解法；
+     * 每局都会真实踩到冰面。直线段容量不够或没有时，剩余数量才回退到路径外走廊格。
+     */
     private void placeIce(Rules rules,int diff,int[] path,int extra){
         int count=Math.max(0,at(rules.runeIceCount,diff,0)+Math.max(0,extra));
         if(count<=0||grid==null)return;
-        int total=grid.length;
-        boolean[] reserved=new boolean[total];
-        if(path!=null)for(int c:path)if(c>=0&&c<total)reserved[c]=true;
-        if(portals!=null)for(int c:portals)if(c>=0&&c<total)reserved[c]=true;
-        int[] cand=new int[total]; int cnt=0;
-        for(int i=0;i<total;i++)if(grid[i]==OPEN && !reserved[i] && gateNeedAt(i)==0)cand[cnt++]=i;
+        int total=grid.length; int n=cols;
         Random rnd=new Random(seed^0x51CE5EEDBEEFL^(diff*0x9E3779B9L));
-        for(int i=cnt-1;i>0;i--){int j=rnd.nextInt(i+1);int t=cand[i];cand[i]=cand[j];cand[j]=t;}
-        for(int i=0;i<count&&i<cnt;i++)grid[cand[i]]=ICE;
+        int placed=0;
+        if(path!=null&&path.length>=4){
+            int L=path.length-1;
+            List<int[]> runs=new ArrayList<>();
+            int i=0;
+            while(i<L){
+                if(!plainPathCell(path[i])){i++;continue;}
+                int j=i;
+                if(j+1<=L&&plainPathCell(path[j+1])){
+                    int d=dirBetween(path[j],path[j+1],n);
+                    if(d>=0){
+                        j++;
+                        while(j+1<=L&&plainPathCell(path[j+1])&&dirBetween(path[j],path[j+1],n)==d)j++;
+                    }
+                }
+                if(j-i>=2){runs.add(new int[]{i,j}); i=j;} else i++;
+            }
+            shuffle(runs,rnd);
+            boolean[] onPathCells=new boolean[total];
+            for(int c:path)if(c>=0&&c<total)onPathCells[c]=true;
+            for(int[] run:runs){
+                if(placed>=count)break;
+                int a=run[0], b=run[1];
+                // 段内至少留一格普通落点：cap=b-a-1；如果从段尾格 b 沿原方向再往前一步会被挡住（墙/边界/特殊格/已在路径上的旧痕），
+                // 冰面滑行会自然停在 b 上，于是 b 自己也能当冰面格（cap=b-a），不破坏见证路径
+                int cap=b-a-1;
+                int d=dirBetween(path[b-1],path[b],n);
+                if(d>=0 && iceStopsAt(b,path[b],d,n,onPathCells))cap=b-a;
+                if(cap<=0)continue;
+                int k=Math.min(cap,count-placed);
+                for(int t=1;t<=k;t++){
+                    int c=path[a+t];
+                    if(plainPathCell(c))grid[c]=ICE;
+                }
+                placed+=k;
+            }
+        }
+        if(placed<count){ // 回退：路径外格子，优先紧挨见证路径的走道（玩家一定会看见/容易踩到），其次非死胡同走廊，最后才死胡同
+            boolean[] reserved=new boolean[total];
+            if(path!=null)for(int c:path)if(c>=0&&c<total)reserved[c]=true;
+            if(portals!=null)for(int c:portals)if(c>=0&&c<total)reserved[c]=true;
+            boolean[] pathCell=new boolean[total];
+            if(path!=null)for(int c:path)if(c>=0&&c<total)pathCell[c]=true;
+            int[] near=new int[total], corridor=new int[total], leaves=new int[total]; int nc=0, cc=0, lc=0;
+            for(int i=0;i<total;i++){
+                if(grid[i]!=OPEN||reserved[i]||gateNeed[i]>0)continue;
+                boolean touches=false;
+                int cx=i%n, cy=i/n;
+                for(int d=0;d<4;d++){
+                    if((walls[i]&(1<<d))!=0)continue;
+                    int nx=cx+DX[d], ny=cy+DY[d];
+                    if(nx<0||ny<0||nx>=n||ny>=n)continue;
+                    if(pathCell[ny*n+nx]){touches=true;break;}
+                }
+                if(touches)near[nc++]=i; else if(openNeighbors(walls,n,i)>=2)corridor[cc++]=i; else leaves[lc++]=i;
+            }
+            shufflePrefix(near,nc,rnd); shufflePrefix(corridor,cc,rnd); shufflePrefix(leaves,lc,rnd);
+            int idx=0;
+            for(int k=placed;k<count;k++,idx++){
+                int cell;
+                if(idx<nc)cell=near[idx];
+                else if(idx<nc+cc)cell=corridor[idx-nc];
+                else if(idx<nc+cc+lc)cell=leaves[idx-nc-cc];
+                else break;
+                grid[cell]=ICE;
+            }
+        }
     }
 
     /** 封印格需要的已点亮符眼数（无封印/越界/旧存档返回 0）。 */
@@ -728,7 +870,8 @@ public final class Trial {
                         int sc=position%cols+DX[key], sr=position/cols+DY[key];
                         if(sc<0||sr<0||sc>=cols||sr>=cols)break;
                         int q=sr*cols+sc, qc=grid[q];
-                        if(qc!=OPEN && qc!=ICE)break; // 符眼 / 出口 / 传送阵前停住
+                        if(qc!=OPEN && qc!=ICE)break; // 符眼 / 出口前停住
+                        if(portalPairOf(q)>=0)break;    // 传送阵前停住（不滑进传送阵，避免不触发传送）
                         if(gateNeedAt(q)>0)break;       // 封印格前停住（不滑进封印）
                         if(seen(q))break;              // 不滑回旧痕
                         if(trailLen>=trail.length)break;

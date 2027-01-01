@@ -9,10 +9,19 @@ public final class TrialChecks {
     private static void solve(Trial t,Rules r){
         int[] path=t.solution;
         check(path!=null&&path.length>=2&&t.par==path.length-1);
-        for(int i=1;i<path.length;i++){
-            int a=path[i-1],b=path[i],dc=b%t.cols-a%t.cols,dr=b/t.cols-a/t.cols;
-            if(Math.abs(dc)+Math.abs(dr)==1)move(t,dr<0?0:dc>0?1:dr>0?2:3,r);
-            else check(t.position==b);
+        int i=1;
+        while(i<path.length){
+            int b=path[i];
+            if(t.position==b){i++;continue;} // 传送或冰面滑行已到达
+            int a=path[i-1];
+            check(t.position==a);
+            int dc=b%t.cols-a%t.cols,dr=b/t.cols-a/t.cols;
+            check(Math.abs(dc)+Math.abs(dr)==1);
+            move(t,dr<0?0:dc>0?1:dr>0?2:3,r);
+            int landed=-1;
+            for(int j=i;j<path.length;j++)if(path[j]==t.position){landed=j;break;}
+            check(landed>=0);
+            i=landed+1; // 滑行/传送可能一次前进多格
         }
         check(t.done&&t.errors==0&&t.steps==t.par&&t.next==t.rows&&t.quality(r)==r.caps[t.difficulty]);
     }
