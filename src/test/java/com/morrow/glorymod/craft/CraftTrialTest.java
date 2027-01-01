@@ -226,11 +226,12 @@ class CraftTrialTest {
         }
         check(wallDir >= 0, "start cell has at least one blocked direction");
         move(wrong, wallDir, r);
-        check(wrong.errors == 1 && wrong.position == before, "wall bump counts error and keeps position");
+        check(wrong.errors == 0 && wrong.position == before && wrong.feedback.contains("此路不通"),
+                "v4: wall bump only gives feedback, no penalty: " + wrong.feedback);
     }
 
     @Test
-    void runeUndoPopsBackAndOldTrailCannotBeReentered() {
+    void runeUndoPopsBackAndSelfTouchIsBlockedWithoutPenalty() {
         Rules r = new Rules();
         // 3×3 全通：0=起点，8=终点
         Trial t = board(2, r, 3, 0, new int[]{2, 1, 1, 1, 1, 1, 1, 1, 3});
@@ -239,13 +240,13 @@ class CraftTrialTest {
         move(t, 2, r); // 2 -> 5
         move(t, 3, r); // 5 -> 4
         assertEquals(4, t.position, "walked around the loop");
-        check(t.errors == 0, "no error so far");
-        move(t, 0, r); // 4 -> 1：旧痕且不是上一步（上一步是 5）→ 刻歪
-        check(t.errors == 1 && t.position == 4, "old trail (not the previous step) is rejected with an error");
-        move(t, 1, r); // 4 -> 5：上一步 → 回刀撤销
-        check(t.errors == 1 && t.position == 5 && t.trailLen == 4, "stepping back to the previous cell pops the last step");
-        move(t, 3, r); // 5 -> 4：刚被撤销的格子可以重新进入，不再算旧痕
-        check(t.errors == 1 && t.position == 4 && t.trailLen == 5, "undone cell can be entered again without error");
+        move(t, 0, r); // 4 -> 1：旧痕且不是上一步（上一步是 5）→ 灵纹不能碰到自己，原地不动、不记刻歪
+        check(t.errors == 0 && t.position == 4 && t.trailLen == 5 && t.feedback.contains("碰到自己"),
+                "v4: touching old trail (not the previous cell) is blocked with no penalty: " + t.feedback);
+        move(t, 1, r); // 4 -> 5：上一步 → 退一步（擦掉最后一格）
+        check(t.errors == 0 && t.position == 5 && t.trailLen == 4, "stepping back to the previous cell erases one cell");
+        move(t, 3, r); // 5 -> 4：刚被擦掉的格子可以重新刻入
+        check(t.errors == 0 && t.position == 4 && t.trailLen == 5, "erased cell can be carved again");
     }
 
     @Test
@@ -255,37 +256,42 @@ class CraftTrialTest {
         Trial t = board(0, r, 3, 2, new int[]{2, 4, 5, 1, 1, 3, 1, 1, 1});
         move(t, 2, r); // 0 -> 3
         move(t, 1, r); // 3 -> 4
-        move(t, 1, r); // 4 -> 5（终点）：符眼未点全 → 刻歪、不进格
-        check(t.errors == 1 && t.position == 4 && !t.done, "goal is blocked until every eye is lit");
+        move(t, 1, r); // 4 -> 5（终点）：符眼未点全 → 原地提示，不扣分、不进格
+        check(t.errors == 0 && t.position == 4 && !t.done && t.feedback.contains("符眼未点全"),
+                "goal is blocked with feedback until every eye is lit");
         move(t, 0, r); // 4 -> 1：符眼1 按序点亮
-        check(t.errors == 1 && t.position == 1 && t.next == 1, "first eye lights in order");
+        check(t.errors == 0 && t.position == 1 && t.next == 1, "first eye lights in order");
         move(t, 1, r); // 1 -> 2：符眼2 点亮
         check(t.next == 2, "second eye lights in order");
         move(t, 2, r); // 2 -> 5：点全后收笔
-        check(t.done && t.errors == 1, "goal completes the carve once all eyes are lit");
+        check(t.done && t.errors == 0, "goal completes the carve once all eyes are lit");
 
-        // 3×3：起点(0)、走道(1)、符眼2(2) 相邻；未点符眼1 就踩符眼2 → 刻歪
+        // 3×3：起点(0)、走道(1)、符眼2(2) 相邻；未点符眼1 就踩符眼2 → 原地提示，不扣分
         Trial outOfOrder = board(0, r, 3, 2, new int[]{2, 1, 5, 1, 1, 1, 1, 1, 4});
         move(outOfOrder, 1, r); // 0 -> 1
         move(outOfOrder, 1, r); // 1 -> 2：符眼2 未轮到
-        check(outOfOrder.errors == 1 && outOfOrder.position == 1 && outOfOrder.next == 0,
-                "eye entered out of order is a miss and does not move");
+        check(outOfOrder.errors == 0 && outOfOrder.position == 1 && outOfOrder.next == 0
+                        && outOfOrder.feedback.contains("应先刻符眼 1"),
+                "out-of-order eye is blocked with feedback and no penalty: " + outOfOrder.feedback);
     }
 
     @Test
-    void runeLitEyeStaysPassableAfterUndo() {
+    void runeUndoUnlightsErasedEye() {
         Rules r = new Rules();
         // 2×2：0=起点，1=符眼1，2=走道，3=终点；rows=1
         Trial t = board(2, r, 2, 1, new int[]{2, 4, 1, 3});
         move(t, 1, r); // 0 -> 1：点亮符眼 1
         check(t.next == 1 && t.errors == 0, "eye 1 lit");
-        move(t, 3, r); // 1 -> 0：回刀
-        check(t.position == 0 && t.trailLen == 1 && t.next == 1, "undo keeps the lit eye");
-        move(t, 1, r); // 0 -> 1：再次进入已点亮的符眼应被允许
+        move(t, 3, r); // 1 -> 0：退一步
+        check(t.position == 0 && t.trailLen == 1, "undo erases the eye cell");
+        check(t.next == 0 && !t.eyeLit(0), "v4: erasing the eye cell un-lights the eye (no touch-and-bank exploit)");
+        check(t.accept(Trial.KEY_RESTART, t.time + 150, r), "restart key accepted");
+        move(t, 1, r); // 0 -> 1：再次进入符眼 1 重新点亮
         check(t.errors == 0 && t.position == 1 && t.next == 1,
-                "lit eye can be crossed again without error: " + t.feedback);
+                "erased eye can be lit again: " + t.feedback);
         move(t, 2, r); // 1 -> 3：收笔
-        check(t.done && t.errors == 0, "goal completes after crossing the lit eye again");
+        check(t.done && t.errors == 0, "goal completes after lighting the eye again");
+        check(t.carvedLength() == 2 && t.quality(r) == r.caps[2], "final carved length counts only the surviving line");
     }
 
     /** 只按墙通行（忽略传送阵）的入口→出口最短路步数。 */
@@ -328,6 +334,7 @@ class CraftTrialTest {
                 assertEquals(n * n, t.grid.length, "grid is n*n");
                 check(t.walls != null && t.walls.length == n * n, "wall masks allocated");
                 int start = -1, goal = -1, eyeCells = 0, iceCells = 0;
+                int[] eyeAt = new int[eyes];
                 for (int i = 0; i < t.grid.length; i++) {
                     int c = t.grid[i];
                     check(c != 0, "maze cells are corridors, not holes");
@@ -336,6 +343,7 @@ class CraftTrialTest {
                     else if (c == Trial.ICE) iceCells++;
                     else if (c >= 4 && c < Trial.ICE) {
                         check(c - 4 < eyes, "eye index in range");
+                        eyeAt[c - 4] = i;
                         eyeCells++;
                     }
                 }
@@ -424,6 +432,7 @@ class CraftTrialTest {
                 check(path != null && path.length == t.par + 1, "solution length matches par");
                 check(path[0] == start && path[path.length - 1] == goal, "solution spans start..goal");
                 boolean[] used = new boolean[n * n];
+                boolean[] eyeHit = new boolean[eyes];
                 int seenEyes = 0, jumps = 0, jumpPos = -1, gatesOnPath = 0, iceOnPath = 0;
                 for (int i = 0; i < path.length; i++) {
                     int cell = path[i];
@@ -450,11 +459,23 @@ class CraftTrialTest {
                         }
                     }
                     if (t.grid[cell] >= 4 && t.grid[cell] < Trial.ICE) {
-                        assertEquals(4 + seenEyes, t.grid[cell], "eyes appear in numbering order along the solution");
+                        int k = t.grid[cell] - 4;
+                        check(!eyeHit[k], "each eye is visited once by the solution");
+                        eyeHit[k] = true;
+                        // 自由顺序（docs/74 起含状态 BFS 重排）不要求按编号顺序经过；顺序模式仍按 1→N
+                        if (!t.freeEyeOrder) assertEquals(4 + seenEyes, t.grid[cell], "eyes appear in numbering order along the solution");
                         seenEyes++;
                     }
                 }
                 assertEquals(eyes, seenEyes, "solution passes every eye");
+                // 生成算法 v3（docs/74）：决策段数量达到门槛；自由顺序下 par 等于状态 BFS 的最优长度（不可能再短）
+                int near = Trial.nearTieSegments(n, t.walls, t.solution, eyeAt, t.portals, t.portalOneWay);
+                check(near >= (d == 0 ? 1 : 2), "v3: near-tie decision segments reach threshold: " + near);
+                if (t.freeEyeOrder) {
+                    int[] best = Trial.bestFreeOrderPath(n, t.walls, start, goal, eyeAt, t.portals, t.portalOneWay, t.portalLock);
+                    check(best != null && best.length - 1 == t.par,
+                            "v3: free-order par is the optimal tour length: " + t.par + " vs " + (best == null ? -1 : best.length - 1));
+                }
                 assertEquals(gateCells, gatesOnPath, "docs/72: every gate sits on the witness route");
                 iceTotal += iceCells;
                 iceOnPathTotal += iceOnPath;
@@ -638,11 +659,11 @@ class CraftTrialTest {
     }
 
     @Test
-    void runeInputGuardsAndQualityFloor() {
+    void runeInputGuardsAndBlockedActionsAreFree() {
         Rules r = new Rules();
         Trial t = board(2, r, 2, 1, new int[]{2, 4, 1, 3});
         assertFalse(t.accept(-1, 100, r), "negative direction key rejected");
-        assertFalse(t.accept(5, 100, r), "out-of-range direction key rejected");
+        assertFalse(t.accept(6, 100, r), "out-of-range key rejected");
         check(t.accept(Trial.KEY_UNDO, 100, r), "undo key at the start is a harmless no-op");
         assertEquals(0, t.steps, "rejected keys and start undo do not count as steps");
         check(t.accept(1, 100, r), "first step accepted");
@@ -656,11 +677,16 @@ class CraftTrialTest {
         check(t.accept(2, 450, r) && t.done, "goal finishes");
         assertFalse(t.accept(3, 600, r), "input after completion is rejected");
 
+        // v4（docs/74）：撞墙 / 越界只是原地提示，不记刻歪、不降品质
         Trial bump = board(0, r, 2, 0, new int[]{2, 1, 1, 3});
         for (int i = 0; i < 30; i++) {
             check(bump.accept(0, 100 + i * 50, r), "boundary bump accepted");
         }
-        assertEquals(r.floor, bump.quality(r), 1e-6, "excess errors clamp to floor");
+        check(bump.errors == 0 && bump.position == 0 && bump.trailLen == 1 && bump.feedback.contains("此路不通"),
+                "v4: repeated bumps cost nothing and keep position: " + bump.feedback);
+        move(bump, 1, r); // 0 -> 1
+        move(bump, 2, r); // 1 -> 3
+        check(bump.done && bump.errors == 0 && bump.quality(r) == r.caps[0], "bumps never lower quality");
 
         // 旧版存档残留的试炼没有 cols/trail（或数据不完整）：拒绝输入而不是除零/越界崩溃
         Trial legacy = trial("rune", 0, 1, r);
@@ -670,26 +696,40 @@ class CraftTrialTest {
     }
 
     @Test
-    void runeQualityUsesErrorsAndStepSlack() {
+    void runeQualityUsesCarvedLengthAndSlack() {
         Rules r = new Rules();
-        // 2×2 全通：0=起点，1/2=走道，3=终点；par=3
-        int[] g = {2, 1, 1, 3};
+        // 2×2 全通：0=起点，1/2=走道，3=终点；par=1 表示标准 1 步，实际刻 2 步 → 超出部分按 slowPenalty 扣
+        Trial longer = board(2, r, 2, 0, new int[]{2, 1, 1, 3});
+        longer.par = 1;
+        move(longer, 1, r); // 0 -> 1
+        move(longer, 2, r); // 1 -> 3
+        check(longer.done && longer.carvedLength() == 2, "carved length is two steps");
+        assertEquals(1f - r.slowPenalty, longer.quality(r), 1e-4, "one extra carved step beyond par costs slowPenalty");
 
-        Trial clean = board(2, r, 2, 0, g);
-        move(clean, 1, r); // 0 -> 1
-        move(clean, 3, r); // 1 -> 0（回刀）
-        move(clean, 1, r); // 0 -> 1
-        move(clean, 2, r); // 1 -> 3 收笔：steps=4，多一步 → 扣 (1/3)×slowPenalty
-        check(clean.done && clean.errors == 0 && clean.steps == 4, "finished with one extra stroke step");
-        assertEquals(1f - r.slowPenalty / 3f, clean.quality(r), 1e-4, "extra step beyond slack costs slowPenalty pro rata");
+        // 擦掉重画 / 中途撞墙 / 重刻都不影响成绩：只看最终留下的那条线
+        Trial tidy = board(2, r, 2, 0, new int[]{2, 1, 1, 3});
+        tidy.par = 1;
+        for (int i = 0; i < 5; i++) {
+            move(tidy, 2, r); // 0 -> 2
+            move(tidy, 0, r); // 2 -> 0：退一步擦掉
+        }
+        move(tidy, 0, r); // 向上越界：只是原地提示
+        move(tidy, 1, r); // 0 -> 1
+        move(tidy, 2, r); // 1 -> 3
+        check(tidy.done && tidy.errors == 0 && tidy.carvedLength() == 2, "tests and erases leave a two-cell line");
+        assertEquals(longer.quality(r), tidy.quality(r), 1e-6, "same final line -> same quality, no matter how many attempts");
 
-        Trial bump = board(2, r, 2, 0, g);
-        move(bump, 0, r); // 出界：刻歪一次（计一步），但随后仍按 par 走完
-        check(bump.errors == 1 && bump.position == 0, "boundary bump counts as error");
-        move(bump, 1, r); // 0 -> 1
-        move(bump, 2, r); // 1 -> 3
-        check(bump.done && bump.errors == 1 && bump.steps == 3, "finished at par with one error");
-        assertEquals(1f - r.wallPenalty, bump.quality(r), 1e-4, "one error lowers quality by wallPenalty");
+        // 5% 容差：par=20 → 容差 1 步（铭纹 21 格仍满额）；超 2 格按 slowPenalty/par 扣；tight_steps 词缀把容差清零
+        Trial slack = board(2, r, 2, 0, new int[]{2, 1, 1, 3});
+        slack.par = 20;
+        slack.trail = new int[25];
+        slack.trailLen = 22; // 铭纹长度 21 = par + 1
+        assertEquals(1f, slack.quality(r), 1e-4, "5% slack absorbs one extra step at par=20");
+        slack.trailLen = 23; // 长度 22 = 多 2 格
+        assertEquals(1f - r.slowPenalty / 20f, slack.quality(r), 1e-4, "beyond slack costs slowPenalty pro rata");
+        slack.affix = "tight_steps";
+        slack.trailLen = 22;
+        assertEquals(1f - r.slowPenalty / 20f, slack.quality(r), 1e-4, "tight_steps removes the slack");
     }
 
     @Test
@@ -746,61 +786,67 @@ class CraftTrialTest {
     }
 
     @Test
-    void runeUndoIsLimitedPerDifficulty() {
+    void runeUndoAndRestartAreFreeAndUnlimited() {
         Rules r = new Rules();
-        // 3×3 全通：0=起点，8=终点；困难默认回刀 1 次
+        // 3×3 全通：0=起点，8=终点
         int[] g = {2, 1, 1, 1, 1, 1, 1, 1, 3};
         Trial t = board(2, r, 3, 0, g);
-        assertEquals(1, t.undosLeft(r), "extreme defaults to a single undo");
+        t.par = 4; // 0→1→2→5→8
+        for (int i = 0; i < 6; i++) {
+            move(t, 1, r); // 0 -> 1
+            move(t, 3, r); // 1 -> 0：退一步
+            check(t.position == 0 && t.trailLen == 1 && t.errors == 0, "step-back undo stays free and unlimited: round " + i);
+        }
+        // 画到一半 → R 重刻：整条清空回入口，符眼熄灭，不计刻歪
         move(t, 1, r); // 0 -> 1
-        move(t, 3, r); // 1 -> 0：踩回上一步 = 回刀 #1（免费）
-        check(t.position == 0 && t.trailLen == 1 && t.undosUsed == 1 && t.errors == 0, "first undo succeeds for free");
-        assertEquals(0, t.undosLeft(r), "quota is used up");
-        move(t, 1, r); // 0 -> 1
-        move(t, 3, r); // 1 -> 0：超次回刀仍可退出，但记一次刻歪（不会把人困在死路里）
-        check(t.position == 0 && t.trailLen == 1 && t.undosUsed == 2 && t.errors == 1 && t.feedback.contains("超次"),
-                "step-back undo beyond the quota still works but counts as an error: " + t.feedback);
-        move(t, 1, r); // 0 -> 1
-        check(t.accept(Trial.KEY_UNDO, t.time + 150, r), "undo key accepted");
-        check(t.position == 0 && t.trailLen == 1 && t.undosUsed == 3 && t.errors == 2 && t.feedback.contains("超次"),
-                "undo key also works beyond the quota and adds one error");
+        move(t, 1, r); // 1 -> 2
+        move(t, 2, r); // 2 -> 5
+        check(t.position == 5 && t.trailLen == 4, "carved partway");
+        check(t.accept(Trial.KEY_RESTART, t.time + 150, r), "restart key accepted");
+        check(t.position == 0 && t.trailLen == 1 && t.next == 0 && !t.done && t.errors == 0,
+                "restart clears the whole line back to the entrance");
+        check(t.feedback.contains("重刻"), "restart feedback: " + t.feedback);
+        check(t.accept(Trial.KEY_RESTART, t.time + 150, r) && t.trailLen == 1 && t.position == 0,
+                "restart at the entrance is a harmless no-op");
+        int before = t.steps;
+        for (int i = 0; i < 4; i++) check(t.accept(Trial.KEY_UNDO, t.time + 150, r), "undo key accepted at the entrance");
+        check(t.trailLen == 1 && t.position == 0 && t.errors == 0 && t.steps == before && t.feedback.contains("没有可撤回"),
+                "undo key at the entrance only gives feedback");
+        // 重新走完：最终铭纹长度 = 4 = par → 满额
         move(t, 1, r); // 0 -> 1
         move(t, 1, r); // 1 -> 2
         move(t, 2, r); // 2 -> 5
         move(t, 2, r); // 5 -> 8 终点
-        check(t.done && t.errors == 2, "finishes normally after the quota is spent");
-
-        Rules free = new Rules();
-        free.runeUndos = new int[]{-1, -1, -1};
-        Trial u = board(2, free, 3, 0, g);
-        assertEquals(-1, u.undosLeft(free), "-1 means unlimited");
-        for (int i = 0; i < 4; i++) {
-            move(u, 1, free);
-            move(u, 3, free);
-        }
-        check(u.position == 0 && u.errors == 0 && u.undosUsed == 4, "unlimited undos keep working");
+        check(t.done && t.errors == 0 && t.carvedLength() == 4 && t.quality(r) == r.caps[2],
+                "retries/restarts do not change the final score: len=" + t.carvedLength() + " q=" + t.quality(r));
+        assertFalse(t.accept(Trial.KEY_RESTART, t.time + 5000, r), "no restart after completion");
     }
 
     @Test
     void runeFreeEyeOrderAllowsAnyOrder() {
         Rules r = new Rules();
-        // 2×2：0=起点，1=符眼 idx1（值 5），2=符眼 idx0（值 4），3=终点
-        Trial t = board(0, r, 2, 2, new int[]{2, 5, 4, 3});
+        // 3×3：0=起点，4=符眼 idx1（值 5），7=符眼 idx0（值 4），8=终点；其余走道
+        Trial t = board(0, r, 3, 2, new int[]{2, 1, 1,
+                1, 5, 1,
+                1, 4, 3});
         t.freeEyeOrder = true;
         t.eyeMask = 0;
         t.next = 0;
-        move(t, 1, r); // 0 -> 1：先点亮编号 2 的符眼
+        move(t, 1, r); // 0 -> 1
+        move(t, 2, r); // 1 -> 4：先点亮编号 2 的符眼（idx1）
         check(t.next == 1 && t.eyeMask == 2 && t.eyeLit(1) && !t.eyeLit(0) && t.errors == 0,
                 "eye 2 can be lit before eye 1 in free-order mode");
         check(!t.eyeNext(0) && !t.eyeNext(1), "free-order mode has no 'next' eye");
-        move(t, 2, r); // 1 -> 3：只点亮 1 个符眼，终点拒绝
-        check(t.errors == 1 && t.position == 1 && !t.done, "goal still waits for every eye");
-        move(t, 3, r); // 1 -> 0：回刀
-        check(t.position == 0 && t.eyeMask == 2, "undo keeps the lit eye");
-        move(t, 2, r); // 0 -> 2：再点亮编号 1 的符眼
-        check(t.next == 2 && t.eyeMask == 3 && t.eyesDone() && t.errors == 1, "both eyes lit out of order");
-        move(t, 1, r); // 2 -> 3 终点
-        check(t.done && t.errors == 1, "goal completes once all eyes are lit regardless of order");
+        move(t, 1, r); // 4 -> 5
+        move(t, 2, r); // 5 -> 8：只点亮 1 个符眼，出口拒绝（不扣分、不进格）
+        check(t.errors == 0 && t.position == 5 && !t.done && t.feedback.contains("符眼未点全"),
+                "goal still waits for every eye, without penalty: " + t.feedback);
+        move(t, 3, r); // 5 -> 4：退一步（符眼 2 所在格仍在路径上 → 保持点亮）
+        check(t.position == 4 && t.eyeMask == 2 && t.eyeLit(1), "undo back to the eye keeps it lit while its cell stays carved");
+        move(t, 2, r); // 4 -> 7：再点亮编号 1 的符眼（idx0）
+        check(t.next == 2 && t.eyeMask == 3 && t.eyesDone() && t.errors == 0, "both eyes lit out of order");
+        move(t, 1, r); // 7 -> 8 终点
+        check(t.done && t.errors == 0, "goal completes once all eyes are lit regardless of order");
     }
 
     @Test
@@ -818,8 +864,8 @@ class CraftTrialTest {
         check(t.feedback.contains("冰面滑行"), "slide feedback: " + t.feedback);
         check(t.trail[0] == 0 && t.trail[1] == 1 && t.trail[2] == 2 && t.trail[3] == 3,
                 "every slid cell is carved into the trail");
-        move(t, 3, r); // 3 -> 2：踩回上一步回刀，只弹出一格
-        check(t.position == 2 && t.trailLen == 3 && t.undosUsed == 1, "undo pops one slid cell at a time");
+        move(t, 3, r); // 3 -> 2：踩回上一步退一步，只擦掉一格
+        check(t.position == 2 && t.trailLen == 3 && t.errors == 0, "step back erases one slid cell at a time");
 
         // 3×3：row0 = 起点, 冰, 符眼；其余走道，8=终点 —— 冰面在符眼前停住
         int[] h = {2, Trial.ICE, 4,
@@ -840,20 +886,22 @@ class CraftTrialTest {
         Trial t = board(0, r, 3, 1, g);
         t.gateNeed = new int[]{0, 1, 0, 0, 0, 0, 0, 0, 0};
         check(t.gateClosed(1), "gate is closed before any eye is lit");
-        move(t, 1, r); // 0 -> 1：封印未解 → 刻歪、原地不动
-        check(t.errors == 1 && t.position == 0 && t.feedback.contains("封印"), "closed gate rejects entry: " + t.feedback);
+        move(t, 1, r); // 0 -> 1：封印未解 → 原地提示，不扣分、不进格
+        check(t.errors == 0 && t.position == 0 && t.trailLen == 1 && t.feedback.contains("封印"),
+                "closed gate rejects entry without penalty: " + t.feedback);
         move(t, 2, r); // 0 -> 3：点亮符眼0
         check(t.next == 1 && !t.gateClosed(1), "gate opens after enough eyes are lit");
         move(t, 1, r); // 3 -> 4
         move(t, 0, r); // 4 -> 1：封印已解，可正常进入
-        check(t.errors == 1 && t.position == 1 && t.steps == 4, "open gate is walkable like a normal corridor");
+        check(t.errors == 0 && t.position == 1 && t.steps == 4, "open gate is walkable like a normal corridor");
 
         // 需要 2 个符眼才开的封印：点亮 1 个时仍关闭
         Trial two = board(1, r, 3, 2, new int[]{2, 1, 1, 4, 1, 5, 1, 1, 3});
         two.gateNeed = new int[]{0, 0, 2, 0, 0, 0, 0, 0, 0};
-        move(two, 1, r); // 0 -> 1（gate need 2 at cell 2）
-        move(two, 1, r); // 1 -> 2：仅点亮 1 个符眼，封印未解
-        check(two.errors == 1 && two.position == 1 && two.next == 0, "gate needing 2 eyes stays closed after 1 eye");
+        move(two, 1, r); // 0 -> 1
+        move(two, 1, r); // 1 -> 2：仅点亮 1 个符眼（实际 0 个），封印未解
+        check(two.errors == 0 && two.position == 1 && two.next == 0 && two.feedback.contains("封印"),
+                "gate needing 2 eyes stays closed after 1 eye: " + two.feedback);
     }
 
     @Test
@@ -861,20 +909,26 @@ class CraftTrialTest {
         Rules r = new Rules();
         // 默认仅极限开启词缀；同 seed 结果一致且词缀分布在多条上（不是恒定一条）
         java.util.Set<String> seen = new java.util.HashSet<>();
-        java.util.Set<String> allowed = java.util.Set.of("no_undo", "ice", "tight_steps");
+        java.util.Set<String> allowed = java.util.Set.of("mist", "ice", "tight_steps");
         for (int seed = 0; seed < 64; seed++) {
             Trial a = trial("rune", 2, seed, r);
             Trial b = trial("rune", 2, seed, r);
             assertEquals(a.affix, b.affix, "same seed -> same affix");
-            check(allowed.contains(a.affix), "default extreme pool skips redundant affixes: " + a.affix);
+            check(allowed.contains(a.affix), "v4 extreme pool: mist/ice/tight_steps only: " + a.affix);
             seen.add(a.affix);
         }
         check(seen.size() >= 2, "affix roll is not stuck on one value: " + seen);
-        check(!seen.contains("mist"), "mist stays out of the default pool (fog exploration hurts step score)");
+        check(!seen.contains("no_undo"), "no_undo is retired since undo is free");
         check(trial("rune", 1, 5, r).affix.isEmpty(), "hard has no affix by default");
 
-        // 用只含一个词缀的池强制验证每条效果（困难：free_order/portal_lock/no_undo 都未启用）
-        String[] all = {"mist", "no_undo", "free_order", "ice", "portal_lock", "tight_steps"};
+        // 退役的 no_undo：旧配置里残留也跳过，不再抽到
+        Rules retired = new Rules();
+        retired.runeAffixEnabled = new boolean[]{true, true, true};
+        retired.runeAffixPool = "no_undo";
+        check(trial("rune", 1, 11, retired).affix.isEmpty(), "retired no_undo is never rolled even if still in the pool");
+
+        // 用只含一个词缀的池强制验证每条效果（困难：free_order / portal_lock 都未启用）
+        String[] all = {"mist", "free_order", "ice", "portal_lock", "tight_steps"};
         for (String affix : all) {
             Rules x = new Rules();
             x.runeAffixEnabled = new boolean[]{true, true, true};
@@ -885,10 +939,6 @@ class CraftTrialTest {
             int ice = 0;
             for (int cell : t.grid) if (cell == Trial.ICE) ice++;
             switch (affix) {
-                case "no_undo" -> {
-                    assertEquals(0, t.undoLimit(x), "no_undo removes free undos");
-                    assertEquals(0, t.undosLeft(x), "no_undo leaves zero free undos");
-                }
                 case "free_order" -> check(t.freeEyeOrder, "free_order enables free eye order");
                 case "ice" -> assertEquals(x.runeIceCount[1] + 1, ice, "ice affix adds one ice cell");
                 case "portal_lock" -> check(t.portalLock, "portal_lock locks the portal until all eyes are lit");
@@ -898,17 +948,17 @@ class CraftTrialTest {
                     y.runeAffixPool = affix;
                     y.caps = new float[]{1f, 1f, 1f};
                     Trial q = trial("rune", 1, 11, y);
-                    q.steps = q.par + 1;
-                    q.errors = 0;
-                    q.done = true;
+                    q.par = 20;
+                    q.trail = new int[25];
+                    q.trailLen = 22; // 铭纹 21 格
                     float tight = q.quality(y);
-                    assertEquals(1f - y.slowPenalty / q.par, tight, 1e-4, "tight_steps removes the step slack");
+                    assertEquals(1f - y.slowPenalty / 20f, tight, 1e-4, "tight_steps removes the step slack");
                     Rules z = new Rules();
                     z.caps = new float[]{1f, 1f, 1f};
                     Trial normal = trial("rune", 1, 11, z);
-                    normal.steps = normal.par + 1;
-                    normal.errors = 0;
-                    normal.done = true;
+                    normal.par = 20;
+                    normal.trail = new int[25];
+                    normal.trailLen = 22;
                     assertEquals(1f, normal.quality(z), 1e-4, "without tight_steps the 5% slack still absorbs one step");
                 }
                 default -> check("mist".equals(affix), "mist is recognized");

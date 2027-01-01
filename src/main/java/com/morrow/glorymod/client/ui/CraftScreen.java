@@ -122,7 +122,8 @@ public final class CraftScreen extends Screen {
     private int runeMaskPrev = -1;                              // 上一次 tick 轮询到的方向键按住位图（0..3 位；-1=尚未初始化）
     private int runeActiveDir = -1;                             // 当前按住生效的方向（后按下的优先）
     private int runeTapDir = -1;                                // 本 tick 前新按下的方向（keyPressed 只登记“新按下”，系统自动重复不入队）
-    private boolean runeUndoDown = false;                       // 回刀键（Z / Backspace）是否按住：防止系统自动重复连撤
+    private boolean runeUndoDown = false;                       // 退一步键（Z / Backspace）是否按住：防止系统自动重复连撤
+    private boolean runeRestartDown = false;                    // 重刻键（R；docs/74 v4）是否按住：防止系统自动重复连发
     private double rotLastX, rotLastY;
     private float previewZoom = 1f;                             // 预览区滚轮缩放（1=适配边框）
     private ClientWorkbenchUI.CraftPartPreview preview;
@@ -258,8 +259,12 @@ public final class CraftScreen extends Screen {
         if(t!=null && !t.done){
             if(t.kind.equals("forge")&&key==32)play(0);
             if(t.kind.equals("rune")){
-                if(key==90||key==259){ // Z / Backspace：回刀；站着传送落点时用它撤回传送
+                if(key==90||key==259){ // Z / Backspace：退一步（擦掉最后一格；免费不限次）
                     if(!runeUndoDown){runeUndoDown=true;play(Trial.KEY_UNDO);}
+                    return true;
+                }
+                if(key==82){ // R：重刻（清空整条灵纹回到入口；免费不限次）
+                    if(!runeRestartDown){runeRestartDown=true;play(Trial.KEY_RESTART);}
                     return true;
                 }
                 int dir=switch(key){case 87,265->0;case 68,262->1;case 83,264->2;case 65,263->3;default->-1;};
@@ -271,6 +276,7 @@ public final class CraftScreen extends Screen {
     }
     @Override public boolean keyReleased(int key,int scan,int mods){
         if(key==90||key==259)runeUndoDown=false;
+        if(key==82)runeRestartDown=false;
         return super.keyReleased(key,scan,mods);
     }
     /** 铭文刻符自动连走间隔（毫秒）。 */
@@ -286,18 +292,19 @@ public final class CraftScreen extends Screen {
         return m;
     }
     private static int pickDir(int mask){for(int d=0;d<4;d++)if((mask&(1<<d))!=0)return d;return -1;}
-    private void resetRuneInput(){heldLastMs=-1;heldBlockedDir=-1;runeMaskPrev=-1;runeActiveDir=-1;runeTapDir=-1;runeUndoDown=false;}
-    /** 尝试朝 dir 走一格：同一方向顶到非法格后停发，直到松手或换方向；两次走步至少隔 RUNE_REPEAT_MS。 */
+    private void resetRuneInput(){heldLastMs=-1;heldBlockedDir=-1;runeMaskPrev=-1;runeActiveDir=-1;runeTapDir=-1;runeUndoDown=false;runeRestartDown=false;}
+    /** 尝试朝 dir 走一格：原地未动（撞墙/被封印/碰线/未轮到等）后同方向停发，直到松手或换方向；两次走步至少隔 RUNE_REPEAT_MS。 */
     private void runeStep(int dir,int ms){
         if(t==null||t.done||dir<0)return;
         if(dir==heldBlockedDir)return;
         if(heldLastMs>=0 && ms-heldLastMs<RUNE_REPEAT_MS)return;
-        int errBefore=t.errors;
+        int posBefore=t.position,lenBefore=t.trailLen;
         play(dir);
         heldLastMs=ms;
-        if(t.errors>errBefore){heldBlockedDir=dir;return;}
-        // 冰面滑行停住（停在冰面上）或刚刚失误：同方向停止自动连发，松手/换方向再恢复，
-        // 否则按住方向键滑停后的下一拍会自动再走一步并撞墙/封印记刻歪。
+        // v4（docs/74）：撞墙/被挡不再记刻歪，改用「位置与路径长度都没变」判断这一步没走成
+        if(t.position==posBefore && t.trailLen==lenBefore){heldBlockedDir=dir;return;}
+        // 冰面滑行停住（停在冰面上）：同方向停止自动连发，松手/换方向再恢复，
+        // 否则按住方向键滑停后的下一拍会自动再走一步并撞墙/封印。
         if(!t.done && t.grid!=null && t.position>=0 && t.position<t.grid.length && t.grid[t.position]==Trial.ICE)heldBlockedDir=dir;
     }
     @Override public void tick(){
@@ -1703,26 +1710,23 @@ public final class CraftScreen extends Screen {
                         g.fill(bx-rad,by-rad,bx-rad+1,by+rad,pac);g.fill(bx+rad-1,by-rad,bx+rad,by+rad,pac);
                     }
                 }
-                // 右侧信息栏（docs/70：随规则动态排布，避免行叠在一起）
+                // 右侧信息栏（docs/74 v4：精简排版，去掉刻歪/回刀次数）
                 int rx=x+262;
                 text(g,rx,34,"灵纹迷宫",GOLD);
-                text(g,rx,52,"方向键 / WASD 移动",WHITE);
+                text(g,rx,52,"方向键 / WASD 落笔",WHITE);
                 int py=66;
                 if(t.freeEyeOrder){
                     text(g,rx,py,"点亮全部符眼（顺序不限），",WHITE);py+=12;
-                    text(g,rx,py,"点全后再走到出口",WHITE);py+=16;
+                    text(g,rx,py,"点全后走到出口收笔",WHITE);py+=16;
                 }else{
                     text(g,rx,py,"按 1→"+t.rows+" 顺序经过符眼，",WHITE);py+=12;
-                    text(g,rx,py,"点全符眼后再走到出口",WHITE);py+=16;
+                    text(g,rx,py,"点全后走到出口收笔",WHITE);py+=16;
                 }
                 text(g,rx,py,"符眼  "+t.next+" / "+t.rows,t.eyesDone()?OK:GOLD);py+=14;
-                text(g,rx,py,"步数  "+t.steps+" / 标准 "+t.par,WHITE);py+=14;
-                text(g,rx,py,"刻歪  "+t.errors,t.errors==0?WHITE:GOLD);py+=14;
-                int undoLeft=t.undosLeft(r);
-                text(g,rx,py,undoLeft<0?"回刀  不限":(undoLeft>0?"回刀  剩 "+undoLeft+" 次":"回刀  0（再回记歪）"),undoLeft>0?WHITE:(undoLeft==0?DANGER:DIM));py+=14;
+                int carved=t.carvedLength();
+                text(g,rx,py,"铭纹  "+carved+" / 标准 "+t.par,carved<=t.par?WHITE:GOLD);py+=14;
                 if(portalCount>0){
-                    text(g,rx,py,"传送 A↔B · 踩上即传 1 步",GOLD);py+=12;
-                    if(portalCount>1){text(g,rx,py,"C→D 单向诱饵（只去不回）",GOLD);py+=12;}
+                    text(g,rx,py,portalCount>1?"传送 A↔B · C→D 单向":"传送 A↔B · 踩上即传",GOLD);py+=12;
                     if(t.portalLock){text(g,rx,py,t.eyesDone()?"符眼已亮 · 传送阵激活":"符眼全亮后传送阵才激活",t.eyesDone()?OK:ACCENT);py+=12;}
                 }
                 String affixName=Trial.affixName(t.affix);
@@ -1732,8 +1736,8 @@ public final class CraftScreen extends Screen {
                 if(gateCount>0)extra+="封印 "+gateCount+" ";
                 if(fog>0)extra+="迷雾 "+fog;
                 if(!extra.isBlank()){text(g,rx,py,extra.trim(),ACCENT);py+=12;}
-                text(g,rx,py,"亮线是已刻路径，旧痕不可再走",DIM);py+=12;
-                text(g,rx,py,t.freeEyeOrder?"撞墙 / 封印 / 提前出口 / 旧痕=刻歪":"撞墙 / 乱序 / 封印 / 提前出口=刻歪",DIM);
+                text(g,rx,py,"Z 退一步 · R 重刻 · 不限次",WHITE);py+=12;
+                text(g,rx,py,"亮线是已刻灵纹，不能碰线",DIM);py+=12;
                 if(!t.feedback.isEmpty())text(g,rx,240,font.plainSubstrByWidth("· "+t.feedback,188),ACCENT);
                 button(g,16,276,208,"放弃并重选",this::reset);button(g,236,276,208,"保存并返回",this::onClose);
                 return;

@@ -71,10 +71,13 @@ public final class Trial {
         if(kind.equals("rune")) carve(r);
     }
 
-    // ---------- 铭文 · 灵纹迷宫（docs/59 v2 + docs/67 传送阵） ----------
+    // ---------- 铭文 · 灵纹迷宫（docs/59 v2 + docs/67 传送阵 + docs/74 v4「可擦改的一笔刻符」） ----------
     // 每格四面墙位掩码：bit d（1<<d）为 1 表示方向 d 有墙，方向 0=北,1=东,2=南,3=西。
     // grid 仍用：1=走道，2=起点（入口），3=终点（出口），4+k=第 k 个符眼；所有格都是可走格，通行只看墙。
-    // 玩家从入口起笔，四方向走到相邻无墙格；按 1→2→… 顺序经过符眼，点全后走进出口收笔；旧痕不可再踩，踩回上一步=回刀。
+    // v4 规则：从入口起笔，四方向沿无墙通路刻下去；灵纹不能碰到自己（除上一格以外的旧痕格不可进）；
+    // 走向上一格 / Z = 擦掉最后一格（退一步），R = 一键回到入口重刻：都不限次、不扣分、不计入铭纹长度；
+    // 符眼按规则点亮（顺序模式 1→N，自由顺序任意），全亮后走进出口收笔；撞墙 / 未轮到 / 封印未解 / 提前出口都只是原地提示。
+    // 结算只看最终铭纹长度（trailLen-1）与标准 par 的差（docs/74）。
     // 传送阵（docs/67）：portals[2p]=A 端、portals[2p+1]=B 端；踩上即跨墙落到另一端，走进阵 1 步 + 传送 1 步，两端都刻入路径
     // （旧痕不可再入 → 每对天然一局一次）；单向对只在 A 端触发；portalLock 时符眼全亮前不激活；落点已是旧痕则不发动。
     private static final int OPEN=1, START=2, GOAL=3, EYE=4;
@@ -84,22 +87,23 @@ public final class Trial {
     private static final int[] DX={0,1,0,-1}, DY={-1,0,1,0};
     private static final int MAZE_ATTEMPTS=48;
     private static final int START_PAIRS=10;
-    /** 回刀键（Trial.accept 的 key=KEY_UNDO）：撤销最后一步；若最后一步是传送则连 A、B 两端一起撤回。 */
+    /** 退一步键（Trial.accept 的 key=KEY_UNDO）：擦掉最后一格（v4 起免费不限次）；若最后一步是传送则连 A、B 两端一起撤回。 */
     public static final int KEY_UNDO=4;
+    /** 重刻键（Trial.accept 的 key=KEY_RESTART）：清空整条灵纹、回到入口重新下笔（v4 起免费不限次，不计入铭纹长度）。 */
+    public static final int KEY_RESTART=5;
 
-    /** 一次成功生成的盘面数据：path 为见证路径（含传送跳跃：相邻两项可不相邻，对应一次传送），eyeIdx 为符眼在 path 中的下标。 */
-    private record Carved(int[] walls,int start,int goal,int[] path,int par,int[] portals,boolean[] oneWay,boolean lock,int[] eyeIdx){}
+    /** 一次成功生成的盘面数据：path 为见证路线（含传送跳跃：相邻两项可不相邻，对应一次传送），eyeCells 为各符眼格（按编号顺序）。 */
+    private record Carved(int[] walls,int start,int goal,int[] path,int par,int[] portals,boolean[] oneWay,boolean lock,int[] eyeCells){}
 
     /**
-     * 生成灵纹迷宫（docs/59 v2 + docs/67）：
-     * 1) 随机回溯（DFS）生成完美迷宫（n=9/11/13），按 runeBraid 比例编织死胡同形成回路；
+     * 生成灵纹迷宫（docs/59 v2 + docs/67 传送阵 + docs/74 生成算法 v3）：
+     * 1) 随机回溯（DFS）生成完美迷宫（n=9/11/13），按 runeBraid 比例编织死胡同形成回路（v4 默认 35/45/55%，让路线有得选）；
      * 2) 入口在左边界随机行、出口在右边界随机行，边界留缺口；每个迷宫换最多 START_PAIRS 组起终点行；
-     * 3) 按难度放置传送阵（docs/67）：
-     *    - 普通：1 对双向可选传送，放在见证路径外的支路口，par 仍为不传送的最短路；
-     *    - 困难：1 对双向必经传送，放在见证路径上并跳过 [runePortalMinSkip, runePortalMaxSkip] 步，par=含传送最短路；
-     *    - 极限：困难基础上再放 1 对单向诱饵（A→B，不在见证路径上），并锁定到符眼全部点亮后才激活；
-     * 4) 符眼沿见证路径摆放（困难/极限避开传送格；极限锁定模式要求全部符眼在传送阵 A 之前）；
-     * 5) par=见证路径步数（含传送的 1 步），保证落在 [runePathMin, runePathMax]×n。
+     * 3) 按难度放置传送阵（docs/67/72）：三档都在见证路线上作为捷径（par 含传送）；可选 2 对时第二对为单向诱饵（默认关）；
+     * 4) 符眼沿见证路线摆放（锁定模式要求全部符眼在传送阵 A 之前）；自由顺序模式再用状态 BFS 求真正最短的访问路线；
+     * 5) par=见证路线步数（含传送的 1 步），落在 [runePathMin, runePathMax]×n；
+     * 6) 决策段筛选：按必过节点切段，要求至少 1 段（普通）/ 2 段（困难、极限）存在「只长 ≤3 步的备选路线」，否则换种子重试，
+     *    最多尝试 MAZE_ATTEMPTS×START_PAIRS 个候选，都不满足时取第一个可用候选（仍保证可解）。
      */
     private void carve(Rules rules){
         int diff=Math.clamp(difficulty,0,2);
@@ -116,8 +120,9 @@ public final class Trial {
         boolean lock=pairs>0 && !optional && (flag(rules.runePortalLock,diff)||"portal_lock".equals(affix));
         boolean decoy=pairs>=2 && !optional && flag(rules.runePortalDecoy,diff);
         int minSkip=Math.max(1,rules.runePortalMinSkip), maxSkip=Math.max(minSkip,rules.runePortalMaxSkip);
+        int needChoices=diff==0?1:2;
         Random rnd=new Random(seed^0x9E3779B97F4A7C15L);
-        Carved res=null;
+        Carved res=null, fallback=null;
         for(int maze=0;maze<MAZE_ATTEMPTS && res==null;maze++){
             int[] base=perfectMaze(n,rnd);
             braidMaze(base,n,braid,rnd);
@@ -130,15 +135,24 @@ public final class Trial {
                 walls[g]&=~WALL_E; // 右侧出口缺口
                 int[] plain=bfsPath(walls,n,s,g);
                 if(plain==null)continue;
-                if(pairs<=0) res=tryPlain(n,eyes,walls,s,g,plain,minLen,maxLen);
-                else if(optional) res=tryOptional(n,eyes,walls,s,g,plain,minLen,maxLen,minSkip,rnd);
-                else res=tryRequired(n,eyes,walls,s,g,plain,minLen,maxLen,minSkip,maxSkip,decoy,lock,rnd);
+                Carved cand;
+                if(pairs<=0) cand=tryPlain(n,eyes,walls,s,g,plain,minLen,maxLen);
+                else if(optional) cand=tryOptional(n,eyes,walls,s,g,plain,minLen,maxLen,minSkip,rnd);
+                else cand=tryRequired(n,eyes,walls,s,g,plain,minLen,maxLen,minSkip,maxSkip,decoy,lock,rnd);
+                if(cand==null)continue;
+                if(freeOrder){
+                    // 自由顺序：用状态 BFS 求真正最短的访问次序（传送按一次性使用处理，锁定传送阵按规则限制），见证路线随之更新
+                    int[] better=bestFreeOrderPath(n,walls,cand.start,cand.goal,cand.eyeCells,cand.portals,cand.oneWay,cand.lock);
+                    if(better!=null && better.length-1>=minLen && better.length<cand.path.length)
+                        cand=new Carved(cand.walls,cand.start,cand.goal,better,better.length-1,cand.portals,cand.oneWay,cand.lock,cand.eyeCells);
+                }
+                if(fallback==null)fallback=cand;
+                if(nearTieSegments(n,walls,cand.path,cand.eyeCells,cand.portals,cand.oneWay)>=needChoices){res=cand;break;}
             }
         }
+        if(res==null)res=fallback;
         if(res==null){ carveFallback(n,eyes,rules,diff,freeOrder); return; }
-        int[] eyeCells=new int[eyes];
-        for(int k=0;k<eyes;k++)eyeCells[k]=res.path[res.eyeIdx[k]];
-        buildBoard(n,res.start,res.goal,eyeCells,res.walls,res.path,res.portals,res.oneWay,res.lock||lock,freeOrder);
+        buildBoard(n,res.start,res.goal,res.eyeCells,res.walls,res.path,res.portals,res.oneWay,res.lock||lock,freeOrder);
         placeGates(rules,diff,res.path,eyes);
         placeIce(rules,diff,res.path,"ice".equals(affix)?1:0);
     }
@@ -157,7 +171,7 @@ public final class Trial {
         };
     }
     private static final java.util.Set<String> AFFIXES=java.util.Set.of("mist","no_undo","free_order","ice","portal_lock","tight_steps");
-    /** 每局词缀（docs/71）：用独立种子随机（不影响迷宫生成用的 rnd），与已有规则重复的自动跳过。 */
+    /** 每局词缀（docs/71）：用独立种子随机（不影响迷宫生成用的 rnd），与已有规则重复的自动跳过；no_undo 在 v4（docs/74）已退役不再抽到。 */
     private String rollAffix(Rules rules,int diff){
         if(!flag(rules.runeAffixEnabled,diff))return "";
         String pool=rules.runeAffixPool; if(pool==null||pool.isBlank())return "";
@@ -165,9 +179,9 @@ public final class Trial {
         for(String raw:pool.split(",")){
             String s=raw.trim();
             if(s.isEmpty()||!AFFIXES.contains(s))continue;
+            if(s.equals("no_undo"))continue; // 退一步/重刻免费不限次（docs/74），「无回刀」词缀没有意义，旧配置里残留也跳过
             if(s.equals("free_order")&&flag(rules.runeFreeEyeOrder,diff))continue;
             if(s.equals("portal_lock")&&(flag(rules.runePortalLock,diff)||flag(rules.runePortalOptional,diff)||at(rules.runePortalPairs,diff,0)<=0))continue;
-            if(s.equals("no_undo")&&at(rules.runeUndos,diff,-1)==0)continue;
             if(s.equals("mist")&&at(rules.runeFogRadius,diff,0)>0)continue;
             cands.add(s);
         }
@@ -186,7 +200,7 @@ public final class Trial {
         if(L<minLen||L>maxLen)return null;
         int[] idx=pickIndices(1,L-1,eyes);
         if(idx==null)return null;
-        return new Carved(walls,s,g,path,L,new int[0],new boolean[0],false,idx);
+        return new Carved(walls,s,g,path,L,new int[0],new boolean[0],false,eyeCellsOf(path,idx));
     }
 
     /** 普通难度：1 对双向传送，放在见证路径之外的支路口（可选捷径）；par 仍为不传送路线的步数，符眼全部落在原路径上。 */
@@ -211,7 +225,7 @@ public final class Trial {
                 if(pa==pb||manhattan(pa,pb,n)<3)continue;
                 int[] eyeIdx=splitEyes(L,eyes,t,u);
                 if(eyeIdx==null)continue;
-                return new Carved(walls,s,g,path,L,new int[]{pa,pb},new boolean[]{false},false,eyeIdx);
+                return new Carved(walls,s,g,path,L,new int[]{pa,pb},new boolean[]{false},false,eyeCellsOf(path,eyeIdx));
             }
         }
         return null;
@@ -286,10 +300,15 @@ public final class Trial {
                     eyeIdx=new int[eyes];
                     for(int x=0;x<eyes;x++)eyeIdx[x]=valid[pick[x]];
                 }
-                return new Carved(walls,s,g,path,par,portals,oneWay,lock,eyeIdx);
+                return new Carved(walls,s,g,path,par,portals,oneWay,lock,eyeCellsOf(path,eyeIdx));
             }
         }
         return null;
+    }
+    private static int[] eyeCellsOf(int[] path,int[] idx){
+        int[] out=new int[idx.length];
+        for(int k=0;k<idx.length;k++)out[k]=path[idx[k]];
+        return out;
     }
 
     /** 兜底盘面（极端情况）：横穿走廊，无传送阵。 */
@@ -392,6 +411,190 @@ public final class Trial {
         int[] path=new int[len]; int cur=goal;
         for(int i=len-1;i>=0;i--){path[i]=cur;cur=prev[cur];}
         return path;
+    }
+
+    /**
+     * 自由顺序最优路线（docs/74 生成算法 v3）：在「格 × 已点亮符眼位 × 已用传送位」状态图上 BFS，
+     * 求从入口点亮全部符眼再到出口的最短路线（锁定传送阵时只有点齐符眼才允许走传送边；每对传送阵只能用一次）。
+     * 只有重建出的路线是「不重复格子的简单路线」且通过合法性校验时才采用，否则返回 null（保留生成器原见证路线）。
+     */
+    static int[] bestFreeOrderPath(int n,int[] walls,int start,int goal,int[] eyeCells,int[] portals,boolean[] oneWay,boolean lock){
+        int total=n*n, E=eyeCells==null?0:eyeCells.length, P=portals==null?0:portals.length/2;
+        if(E<=0||E>20||total<=0)return null;
+        int[] eyeBit=new int[total];
+        for(int k=0;k<E;k++){
+            int c=eyeCells[k];
+            if(c<0||c>=total||eyeBit[c]!=0)return null;
+            eyeBit[c]=1<<k;
+        }
+        int full=(1<<E)-1, masks=1<<E, psN=1<<Math.max(0,P);
+        long states=(long)total*masks*psN;
+        if(states>240000)return null;
+        int stCount=(int)states;
+        int[] prev=new int[stCount]; Arrays.fill(prev,-2);
+        int startState=eyeBit[start]*total+start; // ps=0
+        prev[startState]=-1;
+        int[] queue=new int[stCount]; int qh=0, qt=0; queue[qt++]=startState;
+        int goalState=-1;
+        while(qh<qt){
+            int st=queue[qh++];
+            int cell=st%total, rest=st/total, mask=rest%masks, ps=rest/masks;
+            if(cell==goal&&mask==full){goalState=st;break;}
+            int c=cell%n, r=cell/n;
+            for(int d=0;d<4;d++){
+                if((walls[cell]&(1<<d))!=0)continue;
+                int nc=c+DX[d], nr=r+DY[d];
+                if(nc<0||nr<0||nc>=n||nr>=n)continue;
+                int nb=nr*n+nc, nm=mask|eyeBit[nb];
+                if(nb==goal&&nm!=full)continue; // 符眼未点全不能进出口
+                int ns=(ps*masks+nm)*total+nb;
+                if(prev[ns]!=-2)continue;
+                prev[ns]=st; queue[qt++]=ns;
+            }
+            for(int p=0;p<P;p++){
+                if((ps&(1<<p))!=0)continue; // 每对传送阵一局只能走一次（两端都会刻入路径）
+                if(lock&&mask!=full)continue;
+                int a=portals[p*2], b=portals[p*2+1];
+                if(a<0||b<0||a>=total||b>=total)continue;
+                boolean ow=oneWay!=null&&p<oneWay.length&&oneWay[p];
+                int dest=cell==a?b:(cell==b&&!ow?a:-1);
+                if(dest<0)continue;
+                int nm=mask|eyeBit[dest];
+                if(dest==goal&&nm!=full)continue;
+                int ns=((ps|(1<<p))*masks+nm)*total+dest;
+                if(prev[ns]!=-2)continue;
+                prev[ns]=st; queue[qt++]=ns;
+            }
+        }
+        if(goalState<0)return null;
+        int[] rev=new int[total+4]; int len=0; int st=goalState;
+        while(st!=-1){
+            if(len>=rev.length)return null; // 重建出的路线比格子数还长 → 必然重复，放弃
+            rev[len++]=st%total; st=prev[st];
+        }
+        int[] path=new int[len];
+        for(int i=0;i<len;i++)path[i]=rev[len-1-i];
+        if(!simplePath(path))return null;
+        // 合法性校验：相邻两项要么是相邻无墙格，要么是合法传送跳跃；锁定传送阵只能在符眼全亮后使用
+        boolean[] usedPair=new boolean[Math.max(1,P)];
+        int eyesSeen=0;
+        for(int i=0;i<len;i++){
+            int cell=path[i];
+            boolean isEye=eyeBit[cell]!=0;
+            if(isEye)eyesSeen++;
+            if(cell==goal&&i!=len-1)return null;
+            if(i==0)continue;
+            int a=path[i-1], b=cell;
+            int dir=dirBetween(a,b,n);
+            if(dir>=0){
+                if((walls[a]&(1<<dir))!=0)return null;
+                continue;
+            }
+            int jumpPair=-1;
+            for(int p=0;p<P;p++){
+                int pa=portals[p*2], pb=portals[p*2+1];
+                boolean ow=oneWay!=null&&p<oneWay.length&&oneWay[p];
+                if((a==pa&&b==pb)||(!ow&&a==pb&&b==pa)){jumpPair=p;break;}
+            }
+            if(jumpPair<0||usedPair[jumpPair])return null;
+            if(lock&&eyesSeen-(isEye?1:0)<E)return null;
+            usedPair[jumpPair]=true;
+        }
+        if(path[0]!=start||path[len-1]!=goal||eyesSeen!=E)return null;
+        return path;
+    }
+    private static boolean simplePath(int[] path){
+        int max=-1; for(int c:path)if(c>max)max=c;
+        if(max<0)return false;
+        boolean[] used=new boolean[max+1];
+        for(int c:path){ if(used[c])return false; used[c]=true; }
+        return true;
+    }
+
+    /** 决策段允许的备选路线长度差（步）：备选只比本段最短路长这么多以内，才算「值得比一比」。 */
+    static final int NEAR_TIE_GAP=3;
+    /**
+     * 决策段指标（docs/74 生成算法 v3）：沿见证路线按必过节点（入口、各符眼、出口）切段，
+     * 统计「存在一条离开本段见证边、且只比本段长 ≤ NEAR_TIE_GAP 步的备选路线」的段数。
+     * 状态 BFS：格子 × 是否已偏离（偏离 = 至少走过一条不属于本段见证路径的边）；传送跳跃按同一对传送阵的边处理。
+     */
+    static int nearTieSegments(int n,int[] walls,int[] path,int[] eyeCells,int[] portals,boolean[] oneWay){
+        return nearTieSegments(n,walls,path,eyeCells,portals,oneWay,NEAR_TIE_GAP);
+    }
+    /**
+     * gap=允许的备选路线长度差上限。备选路线不许经过见证路线上本段以外的任何格子（一笔刻符不能踩旧痕），
+     * 所以算的是「真的可以绕开这一段」的备选，而不是「先退回上一段再绕」。
+     */
+    static int nearTieSegments(int n,int[] walls,int[] path,int[] eyeCells,int[] portals,boolean[] oneWay,int gap){
+        if(path==null||path.length<3)return 0;
+        int total=n*n;
+        boolean[] isEye=new boolean[total];
+        if(eyeCells!=null)for(int c:eyeCells)if(c>=0&&c<total)isEye[c]=true;
+        int[] trailPos=new int[total]; Arrays.fill(trailPos,-1);
+        for(int i=0;i<path.length;i++)if(path[i]>=0&&path[i]<total)trailPos[path[i]]=i;
+        int P=portals==null?0:portals.length/2;
+        int[] cut=new int[path.length]; int cc=0; cut[cc++]=0;
+        for(int i=1;i<path.length-1;i++)if(isEye[path[i]])cut[cc++]=i;
+        cut[cc]=path.length-1;
+        boolean[] segEdge=new boolean[total*4];
+        boolean[] segJump=new boolean[Math.max(1,P)];
+        int[] dist=new int[total*2];
+        int[] queue=new int[total*2];
+        int near=0;
+        for(int s=0;s<cc;s++){
+            int a=cut[s], b=cut[s+1];
+            int d1=b-a;
+            if(d1<1)continue;
+            Arrays.fill(segEdge,false); Arrays.fill(segJump,false);
+            for(int i=a;i<b;i++){
+                int u=path[i], v=path[i+1];
+                int dir=dirBetween(u,v,n);
+                if(dir>=0){segEdge[u*4+dir]=true;segEdge[v*4+((dir+2)&3)]=true;}
+                else{
+                    for(int p=0;p<P;p++){
+                        int pa=portals[p*2], pb=portals[p*2+1];
+                        boolean ow=oneWay!=null&&p<oneWay.length&&oneWay[p];
+                        if((u==pa&&v==pb)||(!ow&&u==pb&&v==pa)){segJump[p]=true;break;}
+                    }
+                }
+            }
+            Arrays.fill(dist,-1);
+            int start=path[a], goal=path[b];
+            dist[start]=0;
+            int qh=0,qt=0; queue[qt++]=start;
+            while(qh<qt){
+                int st=queue[qh++];
+                int cell=st%total, layer=st/total, dcur=dist[st];
+                int c=cell%n, r=cell/n;
+                for(int d=0;d<4;d++){
+                    if((walls[cell]&(1<<d))!=0)continue;
+                    int nc=c+DX[d], nr=r+DY[d];
+                    if(nc<0||nr<0||nc>=n||nr>=n)continue;
+                    int nb=nr*n+nc;
+                    int tp=trailPos[nb];
+                    if(tp>=0&&(tp<a||tp>b))continue; // 备选路线不许踩见证路线其他段的格子（旧痕不可再走）
+                    int nl=layer|(segEdge[cell*4+d]?0:1);
+                    int ns=nl*total+nb;
+                    if(dist[ns]!=-1)continue;
+                    dist[ns]=dcur+1; queue[qt++]=ns;
+                }
+                for(int p=0;p<P;p++){
+                    int pa=portals[p*2], pb=portals[p*2+1];
+                    boolean ow=oneWay!=null&&p<oneWay.length&&oneWay[p];
+                    int dest=cell==pa?pb:(cell==pb&&!ow?pa:-1);
+                    if(dest<0||dest>=total)continue;
+                    int tp=trailPos[dest];
+                    if(tp>=0&&(tp<a||tp>b))continue;
+                    int nl=layer|(segJump[p]?0:1);
+                    int ns=nl*total+dest;
+                    if(dist[ns]!=-1)continue;
+                    dist[ns]=dcur+1; queue[qt++]=ns;
+                }
+            }
+            int d2=dist[total+goal]; // layer 1 = 已偏离本段见证路线
+            if(d2>=0 && d2-d1<=gap)near++;
+        }
+        return near;
     }
 
     // ---- 生成器小工具 ----
@@ -658,10 +861,27 @@ public final class Trial {
     public boolean carved(int cell){return seen(cell);}
     /** 已刻路径长度（渲染迷雾视野时用）；trail 越界按 0 处理。 */
     public int trailCount(){return trail==null?0:Math.min(Math.max(0,trailLen),trail.length);}
-    /** 本难度每局回刀上限（-1=不限）。 */
-    public int undoLimit(Rules r){if("no_undo".equals(affix))return 0;return at(r==null?null:r.runeUndos,Math.clamp(difficulty,0,2),-1);}
-    /** 剩余回刀次数（-1=不限）。 */
-    public int undosLeft(Rules r){int lim=undoLimit(r);return lim<0?-1:Math.max(0,lim-Math.max(0,undosUsed));}
+    /** 兼容旧调用（docs/70 的回刀限次）：v4（docs/74）起退一步免费不限次，恒返回 -1。 */
+    public int undoLimit(Rules r){return -1;}
+    /** 兼容旧调用：v4 起退一步不限次（恒为 -1）。 */
+    public int undosLeft(Rules r){return -1;}
+    /** 当前铭纹长度（已刻步数 = trailLen-1）：v4 结算（docs/74）与界面显示都只看它。 */
+    public int carvedLength(){return trail==null?0:Math.max(0,Math.min(Math.max(0,trailLen),trail.length)-1);}
+    /** 按当前剩余路径重算符眼点亮状态（docs/74）：擦掉经过符眼的格子后该符眼随之熄灭，避免「摸一下就永久记住」的漏洞。 */
+    private void recomputeEyes(){
+        boolean[] lit=new boolean[Math.max(0,rows)];
+        if(grid!=null)for(int i=0;i<trailLen;i++){
+            int cell=trail[i];
+            if(cell>=0&&cell<grid.length){int k=grid[cell]-EYE; if(k>=0&&k<lit.length)lit[k]=true;}
+        }
+        if(freeEyeOrder){
+            int mask=0; for(int k=0;k<lit.length;k++)if(lit[k])mask|=1<<k;
+            eyeMask=mask; next=Integer.bitCount(mask);
+        }else{
+            int n0=0; while(n0<lit.length&&lit[n0])n0++;
+            next=n0; eyeMask=0;
+        }
+    }
     /** 第 idx 个符眼是否已点亮（顺序与自由顺序两种模式统一）。 */
     public boolean eyeLit(int idx){
         if(idx<0)return false;
@@ -790,47 +1010,47 @@ public final class Trial {
                 done=steps+1==hits;
             }
             case "rune" -> {
-                if(key<0||key>KEY_UNDO)return false;
+                if(key<0||key>KEY_RESTART)return false;
                 if(cols<=0||grid==null||grid.length!=cols*cols||walls==null||walls.length!=cols*cols||trail==null||trail.length<cols*cols)return false;
                 if(steps>0 && ms-time<r.minStepMs)return false;
-                if(key==KEY_UNDO){ // 回刀（docs/70 起受次数限制）：撤销最后一步；最后一步是传送则连 A、B 两端一起撤回（传送阵恢复可用）
-                    if(trailLen<=1){feedback="没有可撤回的步骤";return true;} // 起点按 Z 只给本地反馈，不再让服务端判定为非法输入而踢出试炼
-                    int lim=undoLimit(r);
-                    boolean over=lim>=0 && undosUsed>=lim; // 免费次数用尽后仍可回刀，但每次记一次刻歪（不卡死）
+                if(key==KEY_RESTART){ // 重刻（docs/74 v4）：清空整条灵纹回到入口，免费不限次、不计入铭纹长度
+                    trailLen=1; position=trail[0];
+                    recomputeEyes();
+                    feedback="重刻 · 回到入口";
+                    steps++; time=ms; return true;
+                }
+                if(key==KEY_UNDO){ // 退一步（docs/74）：擦掉最后一格，免费不限次；最后一步是传送则连 A、B 两端一起撤回（传送阵恢复可用）
+                    if(trailLen<=1){feedback="没有可撤回的步骤";return true;} // 起点按 Z 只给反馈，不让服务端判为非法输入
                     boolean tele=trailLen>=2 && portalJump(trail[trailLen-2],trail[trailLen-1]);
                     trailLen-=tele?2:1;
                     position=trail[trailLen-1];
-                    undosUsed++;
-                    if(over){errors++;feedback=(tele?"回刀 · 撤回传送":"回刀")+"（超次）· 刻歪";}
-                    else feedback=(tele?"回刀 · 撤回传送":"回刀")+undoSuffix(r);
+                    recomputeEyes();
+                    feedback=tele?"退一步 · 撤回传送":"退一步";
                     steps++; time=ms; return true;
                 }
-                if((walls[position]&(1<<key))!=0){errors++;feedback="刻歪 · 撞墙";steps++;time=ms;return true;}
+                if((walls[position]&(1<<key))!=0){feedback="此路不通 · 前方是墙";steps++;time=ms;return true;}
                 int c=position%cols+DX[key], rw=position/cols+DY[key];
-                if(c<0||rw<0||c>=cols||rw>=cols){errors++;feedback="刻歪 · 边界";steps++;time=ms;return true;}
+                if(c<0||rw<0||c>=cols||rw>=cols){feedback="此路不通 · 边界";steps++;time=ms;return true;}
                 int p=rw*cols+c, cell=grid[p];
-                if(cell==GOAL && !eyesDone()){errors++;feedback="符眼未点全 "+next+"/"+rows;steps++;time=ms;return true;}
-                if(gateClosed(p)){errors++;feedback="刻歪 · 封印未解（需点亮 "+gateNeedAt(p)+" 个符眼）";steps++;time=ms;return true;}
+                if(cell==GOAL && !eyesDone()){feedback="符眼未点全 "+next+"/"+rows;steps++;time=ms;return true;}
+                if(gateClosed(p)){feedback="封印未解 · 需点亮 "+gateNeedAt(p)+" 个符眼";steps++;time=ms;return true;}
                 int prev=trailLen>=2?trail[trailLen-2]:-1;
-                if(p==prev){ // 踩回上一步=回刀（计入回刀次数；免费次数用尽后仍可回，但记一次刻歪）
-                    int lim=undoLimit(r);
-                    boolean over=lim>=0 && undosUsed>=lim;
-                    trailLen--; position=p; undosUsed++;
-                    if(over){errors++;feedback="回刀（超次）· 刻歪";}
-                    else feedback="回刀"+undoSuffix(r);
+                if(p==prev){ // 走向上一格 = 退一步（擦掉最后一格，免费不限次）
+                    trailLen--; position=p; recomputeEyes();
+                    feedback="退一步";
                     steps++; time=ms; return true;
                 }
-                if(seen(p)){errors++;feedback="刻歪 · 旧痕不可再刻";steps++;time=ms;return true;}
+                if(seen(p)){feedback="灵纹不能碰到自己";steps++;time=ms;return true;}
                 if(cell>=EYE && cell<ICE){
                     int k=cell-EYE;
-                    if(k<0||k>=rows){errors++;feedback="刻歪 · 符眼数据异常";steps++;time=ms;return true;}
+                    if(k<0||k>=rows){feedback="符眼数据异常";steps++;time=ms;return true;}
                     if(freeEyeOrder){ // 符眼顺序不限（docs/70）：任意未点亮符眼都能点
                         boolean fresh=(eyeMask&(1<<k))==0;
                         if(fresh){eyeMask|=1<<k; next=Integer.bitCount(eyeMask);}
                         trail[trailLen++]=p; position=p;
                         feedback=fresh?"符眼 "+next+"/"+rows+" 点亮":"符眼 "+(k+1)+" 已点亮";
                     } else {
-                        if(k>next){errors++;feedback="刻歪 · 应先刻符眼 "+(next+1);steps++;time=ms;return true;}
+                        if(k>next){feedback="应先刻符眼 "+(next+1);steps++;time=ms;return true;}
                         boolean fresh=k==next;
                         if(fresh)next++;
                         trail[trailLen++]=p; position=p;
@@ -896,7 +1116,6 @@ public final class Trial {
         }
         steps++;time=ms;return true;
     }
-    private String undoSuffix(Rules r){int left=undosLeft(r);return left<0?"":"（剩 "+left+" 次）";}
     public float quality(Rules r){
         if(kind.equals("forge")){
             // 基础锤平均品质（受难度上限约束，最高 1.0）+ 追加锤超品质（完美/良好按分数 × overchargePerHit，失误不计），
@@ -910,11 +1129,14 @@ public final class Trial {
         if(kind.equals("polish")) return polishQuality(r);
         float raw=switch(kind){
             case "rune" -> {
-                // 灵纹迷宫：刻歪按 wallPenalty 扣；步数超过「标准步数 + runeSlack 容差」的部分按 slowPenalty 折算（与时间无关）；词缀 tight_steps 把容差清零
+                // 灵纹迷宫（docs/74 v4）：只看最终铭纹长度（已刻步数 = trailLen-1）与标准 par 的差；
+                // 退一步 / 重刻 / 撞墙 / 碰线都不扣分（试错免费），只有超出「par + runeSlack 容差」的部分按 slowPenalty 折算；
+                // 词缀 tight_steps 把容差清零。errors 字段保留兼容旧存档，不再参与结算。
+                int len=carvedLength();
                 float slackFactor="tight_steps".equals(affix)?0f:Math.max(0f,r.runeSlack);
                 int slack=Math.round(par*slackFactor);
-                int extra=Math.max(0,steps-par-slack);
-                yield 1-errors*r.wallPenalty-(par<=0?0f:(extra/(float)par)*r.slowPenalty);
+                int extra=Math.max(0,len-par-slack);
+                yield 1-(par<=0?0f:(extra/(float)par)*r.slowPenalty);
             }
             default -> 1-errors*r.trapCost+(bonus?r.reward:0)-Math.max(0,(last-first)/(8f*r.polishMs)-1)*r.slowPenalty;
         };

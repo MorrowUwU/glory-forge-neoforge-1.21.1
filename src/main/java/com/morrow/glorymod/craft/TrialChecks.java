@@ -58,7 +58,7 @@ public final class TrialChecks {
         check(slow.acceptPolish(com.morrow.glorymod.polish.PolishTools.OIL,-2,sms,r));sms+=120;
         check(slow.acceptPolish(com.morrow.glorymod.polish.PolishTools.CLOTH,-3,sms,r));sms+=120;
         check(slow.done && slow.quality(r)>=r.polishQualityMin && slow.quality(r)<=1f);
-        // 刻符：撞墙刻歪
+        // 刻符（docs/74 v4）：撞墙只弹提示、不记刻歪；R 重刻回到入口且不计分
         Trial wrong=trial("rune",2,12,r);
         int before=wrong.position,wallDir=-1;
         for(int d=0;d<4&&wallDir<0;d++){
@@ -66,7 +66,12 @@ public final class TrialChecks {
             int c=before%wrong.cols+dc,rw=before/wrong.cols+dr;
             if(c<0||rw<0||c>=wrong.cols||rw>=wrong.cols||wrong.grid[rw*wrong.cols+c]==0)wallDir=d;
         }
-        check(wallDir>=0);move(wrong,wallDir,r);check(wrong.errors==1&&wrong.position==before);
-        System.out.println("通过：三档各 256 个种子，刻符见证路线全解、十锤、打磨工序/上油/擦亮顺序、封顶、重复提交和奖惩。");
+        check(wallDir>=0);
+        int stepsBefore=wrong.steps;
+        check(wrong.accept(wallDir,wrong.time+150,r));
+        check(wrong.errors==0&&wrong.position==before&&wrong.steps==stepsBefore+1&&wrong.feedback.contains("此路不通"));
+        check(wrong.trailLen==1&&wrong.accept(Trial.KEY_RESTART,wrong.time+150,r)&&wrong.position==before&&wrong.trailLen==1&&wrong.errors==0);
+        check(wrong.quality(r)==r.caps[2]);
+        System.out.println("通过：三档各 256 个种子，刻符见证路线全解、十锤、打磨工序/上油/擦亮顺序、封顶、重复提交和奖惩（v4：撞墙不罚、R 重刻）。");
     }
 }
