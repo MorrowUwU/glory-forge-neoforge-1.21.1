@@ -147,11 +147,12 @@ public final class CraftServer {
             var ci=weaponComplexity(bench.session().parts(),true);
             info.add("部件 "+ci.parts()+(ci.extraForms()>0?"  ·  形态 +"+ci.extraForms():"")
                     +"  ·  复杂度 "+fmtComplexity(ci.complexity())+"  ·  基础 "+ci.baseHits()+" 锤");
-            for (var gc : com.morrow.glorymod.material.MaterialGradeRules.evaluateAll(
-                    bench.session().blueprint().orElse(null), bench.session().parts())) {
+            var gradeChecks = com.morrow.glorymod.material.MaterialGradeRules.evaluateAll(
+                    bench.session().blueprint().orElse(null), bench.session().parts());
+            for (var gc : gradeChecks) {
                 if (gc.penalized()) {
-                    info.add("品级不足 · " + gc.partId() + " 需 " + gc.requiredGrade() + " 品材料（当前 "
-                            + gc.actualGrade() + " 品）：品质与完整度上限 −"
+                    info.add("品级不足：" + gc.partId() + " 需" + gc.requiredGrade() + "品材料（当前"
+                            + gc.actualGrade() + "品），该部件完整度上限 −"
                             + Math.round((1f - gc.factor()) * 100f) + "%");
                 }
             }
@@ -404,11 +405,14 @@ public final class CraftServer {
         if(t.kind.equals("forge")){
             float score=q;AssemblyService.forge(player,bench,q,bill,()->{
                 store(null);
-                if(bench==null){result("锻造成型 · 品质 "+fmt(score)+"，可继续加工或取走武器");return;}
+                // docs/67：重开提示显示成品实际品质（从台面成品读取，确保任何打折/修正后仍与物品一致）
+                float actual=score;
+                if(bench!=null){var st=bench.workpiece().get(ModDataComponents.WEAPON_STATS.get());if(st!=null)actual=st.quality();}
+                if(bench==null){result("锻造成型 · 品质 "+fmt(actual)+"，可继续加工或取走武器");return;}
                 bench.prepareForOpen(player);
                 // 延后到下一服务端 tick 再重开工作台界面：台面成品先同步到客户端，客户端重建界面时才能直接进入精修页；
                 // 同时 AssemblyService 紧接着发出的通用「组装成功」通知在工艺叠层还开着时到达，不会覆盖界面内的结果提示。
-                scheduleReopen(player,bench,score);
+                scheduleReopen(player,bench,actual);
             });return;
         }
         PartState p=part(t.part);if(p==null)return;Finish f=p.finish();PartState changed=p;Item refund=null;

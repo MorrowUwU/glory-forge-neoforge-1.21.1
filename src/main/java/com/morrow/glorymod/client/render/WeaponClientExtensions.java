@@ -30,6 +30,11 @@ public final class WeaponClientExtensions implements IClientItemExtensions {
 
     @Override
     public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack) {
+        // docs/67 修订：打刀入鞘时第三人称不抬手持物（空手自然下垂），出鞘再恢复正常持握姿态
+        if (com.morrow.glorymod.weapon.SheathState.requiresSheath(stack)
+                && !com.morrow.glorymod.weapon.SheathState.isDrawn(stack)) {
+            return HumanoidModel.ArmPose.EMPTY;
+        }
         String behavior = VanillaWeaponBehavior.behaviorOf(stack);
         if ("crossbow".equals(behavior)) {
             if (entity.isUsingItem() && entity.getUseItemRemainingTicks() > 0 && entity.getUsedItemHand() == hand) {

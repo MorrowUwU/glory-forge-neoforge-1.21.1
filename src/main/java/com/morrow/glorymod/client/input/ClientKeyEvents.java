@@ -19,7 +19,8 @@ public final class ClientKeyEvents {
     @SubscribeEvent
     public static void onRegisterKeys(RegisterKeyMappingsEvent event) {
         event.register(ModKeyMappings.SWITCH_FORM);
-        GloryForge.LOGGER.info("Registered key mapping: switch_form (default V)");
+        event.register(ModKeyMappings.SHEATH_TOGGLE);
+        GloryForge.LOGGER.info("Registered key mapping: switch_form (default V), sheath_toggle (default R)");
     }
 
     @SubscribeEvent

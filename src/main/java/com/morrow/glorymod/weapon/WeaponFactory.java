@@ -83,6 +83,13 @@ public final class WeaponFactory {
         if (blueprint.isPresent() && blueprint.get().manifest().stowed().isPresent()) {
             stack.set(ModDataComponents.WEAPON_STOWED.get(), blueprint.get().manifest().stowed().get());
         }
+        // docs/67 打刀（刃鞘武器）：成品默认出鞘；蓝图未配置入鞘展示时默认挂左腰，保证入鞘/空鞘状态可见
+        if (SheathState.requiresSheath(finalStats.weaponType(), parts)) {
+            stack.set(ModDataComponents.WEAPON_DRAWN.get(), true);
+            if (stack.get(ModDataComponents.WEAPON_STOWED.get()) == null) {
+                stack.set(ModDataComponents.WEAPON_STOWED.get(), SheathState.DEFAULT_STOWED);
+            }
+        }
         // 蓝图自定义 2D 物品图标：带到成品组件，物品栏/背包用平面图标渲染以降低渲染压力
         if (blueprint.isPresent()) {
             String icon = blueprint.get().manifest().iconPng();

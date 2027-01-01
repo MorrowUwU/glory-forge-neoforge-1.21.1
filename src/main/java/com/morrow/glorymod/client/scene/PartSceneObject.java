@@ -274,9 +274,10 @@ public final class PartSceneObject extends SceneObject implements ISceneRenderin
         int g = (solidPreviewArgb >>> 8) & 0xFF;
         int b = solidPreviewArgb & 0xFF;
         float[] argbF = new float[]{a / 255f, r / 255f, g / 255f, b / 255f};
+        String layer = a < 255 ? "translucent" : "solid";
         PartMaterialResolver.PartLook look = new PartMaterialResolver.PartLook(
                 net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("minecraft", "textures/block/white_concrete.png"),
-                argbF, "solid");
+                argbF, layer);
         this.looks = Map.of("body", look);
         this.fallbackLook = look;
     }

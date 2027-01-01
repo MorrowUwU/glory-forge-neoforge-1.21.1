@@ -688,6 +688,11 @@ public final class ClientWorkbenchUI {
         private boolean stowedPreview;
         private Button stowedPreviewCheck;
         private PartSceneObject stowedGuideTorso, stowedGuideLegs;
+        // docs/67 修订：入鞘预览直接在人体参考上拖动微调整把武器的显示姿态（Gizmo 操纵挂点姿态，只平移旋转、不缩放）
+        private final Transform stowedGizmoTransform = new Transform(new SceneObject());
+        private String localStowedAnchor = "none";
+        private TransformData localStowedTransform = TransformData.IDENTITY;
+        private long lastStowedSentNanos;
         private static final java.util.List<String> STOWED_ANCHOR_OPTIONS = java.util.List.of("none",
                 com.morrow.glorymod.blueprint.BlueprintStowed.WAIST_LEFT,
                 com.morrow.glorymod.blueprint.BlueprintStowed.WAIST_RIGHT,
@@ -1084,11 +1089,21 @@ public final class ClientWorkbenchUI {
             }
 
             editor.getTransformGizmo().setOnDragStart(() -> {
-                if (animEditFormIndex < 0 && !isHandPoseGizmoActive()) {
+                if (animEditFormIndex < 0 && !isHandPoseGizmoActive() && !stowedPreviewActive()) {
                     pushUndoSnapshot();
                 }
             });
             editor.getTransformGizmo().setOnDragEnd(consumed -> {
+                if (stowedPreviewActive()) {
+                    String a = localStowedAnchor;
+                    if (a == null || a.isBlank() || "none".equals(a)) {
+                        a = com.morrow.glorymod.blueprint.BlueprintStowed.WAIST_LEFT;
+                        localStowedAnchor = a;
+                    }
+                    sendStowedOp(a, localStowedTransform == null ? TransformData.IDENTITY : localStowedTransform);
+                    setStatus("入鞘姿态已更新：" + com.morrow.glorymod.blueprint.BlueprintStowed.label(a), false);
+                    return;
+                }
                 if (isHandPoseGizmoActive()) {
                     sendHandPoseToServer(localHandPose);
                     return;
@@ -1519,7 +1534,6 @@ public final class ClientWorkbenchUI {
                     com.morrow.glorymod.config.data.GloryData.weaponType(wtId);
             List<String> slots = new ArrayList<>();
             if (wtd != null) slots.addAll(wtd.effectiveSlots());
-            if (!slots.contains("sheath")) slots.add("sheath");
             if (slots.isEmpty()) slots.addAll(List.of("blade", "grip"));
             List<String> core = coreSlotListForCurrent();
             PartState sel = selectedPart();
@@ -2292,10 +2306,10 @@ public final class ClientWorkbenchUI {
                 l.minWidth(0f);
                 l.flexShrink(0f);
             });
-            updateCheckButton(stowedPreviewCheck, "预览入鞘状态", false);
+            updateCheckButton(stowedPreviewCheck, "预览入鞘状态（可拖动调整）", false);
             stowedPreviewCheck.setOnClick(e -> toggleStowedPreview(!stowedPreview));
             box.addChild(stowedPreviewCheck);
-            box.addChild(wrapLabel("预览：半透明方块为人形参考（颈→躯干→腿），武器按入鞘姿态挂在左/右腰或背后；可在 3D 视图拖动旋转查看。", COL_DIM));
+            box.addChild(wrapLabel("预览：半透明方块为人形参考（躯干→腿）；开启后直接用 3D 操纵器拖动/旋转整把武器微调入鞘姿态，自动保存；数值见上方「入鞘展示」。", COL_DIM));
 
             box.addChild(sectionTitle("形态"));
             formsContainer = new UIElement();
@@ -3948,7 +3962,6 @@ public final class ClientWorkbenchUI {
             com.morrow.glorymod.config.data.WeaponTypeDef wt = GloryData.weaponType(ws.weaponType());
             List<String> slots = new ArrayList<>();
             if (wt != null) slots.addAll(wt.effectiveSlots());
-            if (!slots.contains("sheath")) slots.add("sheath");
             if (slots.isEmpty()) slots.addAll(List.of("blade", "grip"));
             StringBuilder key = new StringBuilder(ws.weaponType().toString()).append('|')
                     .append(selectedId == null ? "" : selectedId).append('|');
@@ -4618,7 +4631,7 @@ public final class ClientWorkbenchUI {
         // ------------------------------------------------------------------ 手部姿态 Gizmo 与缩放限制
 
         private boolean isHandPoseGizmoActive() {
-            return handPoseMode && !refineMode && handArmObj != null && handArmObj.getScene() != null
+            return handPoseMode && !refineMode && !stowedPreviewActive() && handArmObj != null && handArmObj.getScene() != null
                     && showArmPreview && modalOverlay == null;
         }
 
@@ -4641,6 +4654,13 @@ public final class ClientWorkbenchUI {
         private void updateGizmoTarget() {
             if (refineMode || stationMode == 1) {
                 editor.setTransformGizmoTarget(null);
+                return;
+            }
+            if (stowedPreviewActive()) {
+                if (!editor.getTransformGizmo().isDragging()) {
+                    syncStowedGizmoFromLocal();
+                }
+                editor.setTransformGizmoTarget(stowedGizmoTransform, this::onStowedGizmoChanged);
                 return;
             }
             if (isHandPoseGizmoActive()) {
@@ -4769,6 +4789,11 @@ public final class ClientWorkbenchUI {
             boolean hadStowedPreviewChange = stowedSyncKey.length() > 0 && !stowedSyncKey.equals(key) && stowedPreviewActive();
             stowedSyncKey = key;
             stowedAnchorDropdown.setValue(anchor, false);
+            boolean draggingStowed = stowedPreviewActive() && editor.getTransformGizmo().isDragging();
+            if (!draggingStowed) {
+                localStowedAnchor = anchor;
+                localStowedTransform = t;
+            }
             if (hadStowedPreviewChange) {
                 refreshStowedPreviewObjects();
             }
@@ -4786,6 +4811,11 @@ public final class ClientWorkbenchUI {
             String anchor = stowedAnchorDropdown == null ? "none" : stowedAnchorDropdown.getValue();
             if (anchor == null || "none".equals(anchor)) {
                 sendStowedOp("", TransformData.IDENTITY);
+                localStowedAnchor = "none";
+                localStowedTransform = TransformData.IDENTITY;
+                if (stowedPreviewActive()) {
+                    refreshStowedPreviewObjects();
+                }
                 setStatus("已清除入鞘展示", false);
                 return;
             }
@@ -4800,13 +4830,25 @@ public final class ClientWorkbenchUI {
                 return;
             }
             sendStowedOp(anchor, t);
+            localStowedAnchor = anchor;
+            localStowedTransform = t;
             stowedSyncKey = "";
+            if (stowedPreviewActive()) {
+                refreshStowedPreviewObjects();
+                syncStowedGizmoFromLocal();
+            }
             setStatus("入鞘展示已更新：" + com.morrow.glorymod.blueprint.BlueprintStowed.label(anchor), false);
         }
 
         private void clearStowed() {
             sendStowedOp("", TransformData.IDENTITY);
+            localStowedAnchor = "none";
+            localStowedTransform = TransformData.IDENTITY;
             stowedSyncKey = "";
+            if (stowedPreviewActive()) {
+                refreshStowedPreviewObjects();
+                syncStowedGizmoFromLocal();
+            }
             setStatus("已清除入鞘展示", false);
         }
 
@@ -5126,27 +5168,133 @@ public final class ClientWorkbenchUI {
             return q.normalize();
         }
 
-        /** 入鞘预览平移：颈部基准点抬到地面以上 1.55 格，并叠加挂点平移（翻转 Y 后 +1.55）。 */
+        /** 入鞘预览平移：颈部基准点抬到地面以上 1.55 格，并叠加挂点偏移（腰/背，与 StowedWeaponRenderer 身体局部空间一致，翻转 Y 后）与挂点姿态平移。 */
         private static Vector3f stowedPreviewOffset(com.morrow.glorymod.blueprint.BlueprintStowed st) {
             if (st == null) {
                 return new Vector3f(0f, 1.55f, 0f);
             }
             TransformData s = st.transform();
-            return new Vector3f(s.px(), -s.py() + 1.55f, s.pz());
+            float ax = 0f, ay = 0f, az = 0f;
+            switch (com.morrow.glorymod.blueprint.BlueprintStowed.normalizeAnchor(st.anchor())) {
+                case com.morrow.glorymod.blueprint.BlueprintStowed.WAIST_RIGHT -> { ax = -0.30f; ay = 0.62f; az = 0.04f; }
+                case com.morrow.glorymod.blueprint.BlueprintStowed.BACK -> { ax = 0.0f; ay = 0.42f; az = 0.22f; }
+                default -> { ax = 0.30f; ay = 0.62f; az = 0.04f; }
+            }
+            // 身体模型局部空间（+Y 向下、-Z 向前、+X 玩家左侧）经绕 X 翻转 Y 映射到预览世界
+            return new Vector3f(ax + s.px(), -ay - s.py() + 1.55f, -az + s.pz());
         }
 
         private void toggleStowedPreview(boolean on) {
             stowedPreview = on && stationMode == 0 && workbench != null;
+            if (stowedPreview) {
+                exitHandPoseMode();
+                initLocalStowedFromBlueprint();
+            }
             if (stowedPreviewCheck != null) {
-                updateCheckButton(stowedPreviewCheck, "预览入鞘状态", stowedPreview);
+                updateCheckButton(stowedPreviewCheck, "预览入鞘状态（可拖动调整）", stowedPreview);
             }
             refreshStowedPreviewObjects();
             if (stowedPreview) {
+                syncStowedGizmoFromLocal();
+                updateGizmoTarget();
                 frameStowedPreview();
-                setStatus("入鞘预览：半透明方块为人体参考；「入鞘展示」中可调挂点与姿态", false);
+                setStatus("入鞘预览：半透明方块为人体参考；拖动 3D 操纵器可直接微调武器入鞘姿态（自动保存）", false);
             } else {
+                editor.setTransformGizmoTarget(null);
                 setStatus("已退出入鞘预览", false);
             }
+        }
+
+        /** 预览用当前入鞘姿态：优先本地正在拖动的值；未设置时预览默认左腰，方便直接拖到合适位置。 */
+        private com.morrow.glorymod.blueprint.BlueprintStowed previewStowed() {
+            String a = localStowedAnchor;
+            if (a == null || a.isBlank() || "none".equals(a)) {
+                a = com.morrow.glorymod.blueprint.BlueprintStowed.WAIST_LEFT;
+            }
+            TransformData t = localStowedTransform == null ? TransformData.IDENTITY : localStowedTransform;
+            return new com.morrow.glorymod.blueprint.BlueprintStowed(a, t);
+        }
+
+        private void initLocalStowedFromBlueprint() {
+            Blueprint bp = currentBlueprint();
+            var stOpt = bp == null ? java.util.Optional.<com.morrow.glorymod.blueprint.BlueprintStowed>empty()
+                    : bp.manifest().stowed();
+            if (stOpt.isPresent()) {
+                localStowedAnchor = stOpt.get().anchor();
+                localStowedTransform = stOpt.get().transform();
+            } else {
+                localStowedAnchor = com.morrow.glorymod.blueprint.BlueprintStowed.WAIST_LEFT;
+                localStowedTransform = TransformData.IDENTITY;
+            }
+        }
+
+        private void syncStowedGizmoFromLocal() {
+            if (!stowedPreviewActive()) {
+                return;
+            }
+            com.morrow.glorymod.blueprint.BlueprintStowed st = previewStowed();
+            Vector3f off = stowedPreviewOffset(st);
+            Quaternionf rot = stowedPreviewRotation(st);
+            stowedGizmoTransform.localScale(new Vector3f(1f, 1f, 1f));
+            stowedGizmoTransform.position(new Vector3f(anchor.x + off.x, anchor.y + off.y, anchor.z + off.z));
+            stowedGizmoTransform.rotation(rot);
+            stowedGizmoTransform.localScale(new Vector3f(1f, 1f, 1f));
+        }
+
+        /** 3D 操纵器拖动/旋转整把武器的入鞘挂点姿态：只改挂点偏移与相对旋转（缩放恒 1），实时写字段并节流保存。 */
+        private void onStowedGizmoChanged() {
+            if (!stowedPreviewActive()) {
+                return;
+            }
+            stowedGizmoTransform.localScale(new Vector3f(1f, 1f, 1f));
+            Vector3f wPos = new Vector3f(stowedGizmoTransform.position());
+            Quaternionf wRot = new Quaternionf(stowedGizmoTransform.rotation()).normalize();
+            float px = wPos.x - anchor.x;
+            float py = 1.55f - (wPos.y - anchor.y);
+            float pz = wPos.z - anchor.z;
+            if (Math.abs(px) > 4f || Math.abs(py) > 4f || Math.abs(pz) > 4f) {
+                return;
+            }
+            // 预览姿态 = Rx(180°) * qStowed * Rz(180°)；反解 qStowed = Rx * qPose * Rz（180° 旋转自逆）
+            Quaternionf q = new Quaternionf().rotationX((float) Math.PI);
+            q.mul(wRot);
+            q.mul(new Quaternionf().rotationZ((float) Math.PI));
+            q.normalize();
+            TransformData next = new TransformData(r4(px), r4(py), r4(pz), q.x, q.y, q.z, q.w, 1f, 1f, 1f);
+            if (!TransformData.isValid(next)) {
+                return;
+            }
+            String a = localStowedAnchor;
+            if (a == null || a.isBlank() || "none".equals(a)) {
+                a = com.morrow.glorymod.blueprint.BlueprintStowed.WAIST_LEFT;
+            }
+            localStowedAnchor = a;
+            localStowedTransform = next;
+            syncStowedFieldTexts();
+            refreshStowedPreviewObjects();
+            long now = System.nanoTime();
+            if (now - lastStowedSentNanos >= 120_000_000L) {
+                lastStowedSentNanos = now;
+                sendStowedOp(a, next);
+            }
+        }
+
+        private static float r4(float v) {
+            return Math.round(v * 10000f) / 10000f;
+        }
+
+        private void syncStowedFieldTexts() {
+            if (stowedAnchorDropdown != null) {
+                stowedAnchorDropdown.setValue(localStowedAnchor == null ? "none" : localStowedAnchor, false);
+            }
+            TransformData t = localStowedTransform == null ? TransformData.IDENTITY : localStowedTransform;
+            float[] e = FormAnimSupport.quaternionToEulerDegrees(t);
+            if (stowedPxField != null && !stowedPxField.isFocused()) stowedPxField.setText(fmtF(t.px()), false);
+            if (stowedPyField != null && !stowedPyField.isFocused()) stowedPyField.setText(fmtF(t.py()), false);
+            if (stowedPzField != null && !stowedPzField.isFocused()) stowedPzField.setText(fmtF(t.pz()), false);
+            if (stowedRxField != null && !stowedRxField.isFocused()) stowedRxField.setText(fmtF(e[0]), false);
+            if (stowedRyField != null && !stowedRyField.isFocused()) stowedRyField.setText(fmtF(e[1]), false);
+            if (stowedRzField != null && !stowedRzField.isFocused()) stowedRzField.setText(fmtF(e[2]), false);
         }
 
         private void refreshStowedPreviewObjects() {
@@ -5162,6 +5310,9 @@ public final class ClientWorkbenchUI {
             }
             if (stowedPreviewActive()) {
                 ensureStowedBodyGuide();
+                if (!editor.getTransformGizmo().isDragging()) {
+                    syncStowedGizmoFromLocal();
+                }
             } else {
                 removeStowedBodyGuide();
             }
@@ -5175,7 +5326,8 @@ public final class ClientWorkbenchUI {
                 if (stowedGuideLegs == null) {
                     stowedGuideLegs = createBodyGuide("__body_legs", 0.46f, 0.72f, 0.24f, 1.55f - 0.75f - 0.36f);
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable failure) {
+                GloryForge.LOGGER.warn("[glory_forge] stowed body guide failed: {}", failure.toString());
                 stowedGuideTorso = null;
                 stowedGuideLegs = null;
             }
@@ -5183,8 +5335,9 @@ public final class ClientWorkbenchUI {
 
         private PartSceneObject createBodyGuide(String id, float w, float h, float d, float centerY) {
             PartMeshData mesh = PartMeshData.cube(w, h, d, "");
-            PartState fake = new PartState(id, "sheath", null, "", 100, List.of(), List.of(),
-                    TransformData.IDENTITY, false);
+            // docs/67 修订：参考方块使用真实模板 id（此前传 null，在不可变模板表上 get(null) 抛 NPE 被 catch 吞掉，人形参考完全不显示）
+            PartState fake = new PartState(id, "sheath", ResourceLocation.fromNamespaceAndPath(GloryForge.MODID, "standard_sheath"),
+                    "", 100, List.of(), List.of(), TransformData.IDENTITY, false);
             PartSceneObject o = new PartSceneObject(fake, mesh);
             o.setSolidPreview(true, 0x7090A4B8);
             o.transform().position(new Vector3f(anchor.x, anchor.y + centerY, anchor.z));
@@ -5247,7 +5400,7 @@ public final class ClientWorkbenchUI {
 
         private void applyTransform(PartSceneObject obj, TransformData t) {
             if (stowedPreviewActive() && obj != null && obj != stowedGuideTorso && obj != stowedGuideLegs) {
-                var st = stowedOf(workbench.session());
+                var st = previewStowed();
                 Quaternionf pose = stowedPreviewRotation(st);
                 Vector3f off = stowedPreviewOffset(st);
                 Vector3f pos = new Vector3f(t.px(), t.py(), t.pz()).rotate(pose).add(off);
@@ -5776,7 +5929,6 @@ public final class ClientWorkbenchUI {
                 // 第二个部件优先握柄（浮空基准/手持锚点），再分配其余槽位（刀鞘排最后，避免默认新建自动成鞘）
                 order.add("grip");
                 order.addAll(wt.effectiveSlots());
-                order.add("sheath");
             }
             if (order.isEmpty()) {
                 order.addAll(List.of("blade", "grip"));
@@ -5810,7 +5962,6 @@ public final class ClientWorkbenchUI {
                 order.addAll(wt.effectiveCoreSlots());
                 order.add("grip");
                 order.addAll(wt.effectiveSlots());
-                order.add("sheath");
             } else {
                 order.addAll(List.of("blade", "grip"));
             }

@@ -168,6 +168,8 @@ public class ModularWeaponItem extends Item implements GeoItem {
         if (!broken(stack)) {
             DualWield.onMainHandHit(stack, target, attacker);
         }
+        // docs/67：打刀命中时播攻击动作（入鞘则自动拔刀）
+        SheathService.onWeaponHit(attacker, stack);
     }
 
     @Override
@@ -200,10 +202,17 @@ public class ModularWeaponItem extends Item implements GeoItem {
     @Override
     public void inventoryTick(ItemStack stack, Level level, Entity entity, int slotId, boolean isSelected) {
         super.inventoryTick(stack, level, entity, slotId, isSelected);
-        // docs/60 M5：主手双持生效态（当前形态 dual + 副手为空）动态刷新攻速加成
+        // docs/60 M5：双持生效态（当前形态 dual + 副手为空）动态刷新攻速加成
         if (!level.isClientSide && isSelected && entity instanceof Player dualPlayer
                 && dualPlayer.getMainHandItem() == stack) {
             DualWield.refreshActiveState(dualPlayer, stack);
+        }
+        // docs/67：打刀离手（切换快捷栏/进背包）自动收刀，避免背包/腰间出现“出鞘”状态
+        if (!level.isClientSide && SheathState.requiresSheath(stack) && SheathState.isDrawn(stack)) {
+            boolean mainHand = entity instanceof Player holder && holder.getMainHandItem() == stack;
+            if (!mainHand) {
+                SheathState.setDrawn(stack, false);
+            }
         }
         // 兼容旧版成品武器：首次持有时补齐 TOOL / ATTRIBUTE_MODIFIERS / WEAPON_MINING 组件
         if (!level.isClientSide && (stack.get(DataComponents.TOOL) == null
@@ -250,6 +259,12 @@ public class ModularWeaponItem extends Item implements GeoItem {
         }
         tooltipComponents.add(Component.translatable("tooltip.glory_forge.weapon_type", stats.weaponType().toString())
                 .withStyle(ChatFormatting.GOLD));
+        // docs/67：打刀（刃鞘武器）显示拔刀状态与按键提示
+        if (SheathState.requiresSheath(stack)) {
+            tooltipComponents.add(Component.literal(SheathState.isDrawn(stack)
+                            ? "状态：出鞘（左键攻击 · R 收刀）" : "状态：入鞘（左键攻击自动拔刀 · R 拔刀）")
+                    .withStyle(ChatFormatting.GOLD));
+        }
         WeaponForms forms = stack.get(ModDataComponents.WEAPON_FORMS.get());
         if (forms != null && forms.currentForm() != null) {
             var formType = forms.currentForm().weaponType();

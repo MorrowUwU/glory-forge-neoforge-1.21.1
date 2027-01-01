@@ -96,16 +96,30 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
             return;
         }
 
+        boolean isGui = transformType == ItemDisplayContext.GUI;
+        boolean handContext = transformType == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND
+                || transformType == ItemDisplayContext.FIRST_PERSON_RIGHT_HAND
+                || transformType == ItemDisplayContext.THIRD_PERSON_LEFT_HAND
+                || transformType == ItemDisplayContext.FIRST_PERSON_LEFT_HAND;
+
+        List<PartState> parts = progress.parts();
+        // docs/67 打刀：入鞘时手持渲染隐藏（整把武器由腰间挂鞘渲染绘制）；出鞘时手持只画刀身（鞘在腰间）
+        boolean sheathWeapon = com.morrow.glorymod.weapon.SheathState.requiresSheath(stack);
+        boolean drawn = com.morrow.glorymod.weapon.SheathState.isDrawn(stack);
+        if (handContext && com.morrow.glorymod.weapon.SheathState.hideInHand(sheathWeapon, drawn)) {
+            return;
+        }
+        // docs/60 M4：手持/第一人称隐藏刀鞘部件（出鞘时刀身在手、空鞘挂腰）；GUI 图标显示含鞘全貌
+        List<PartState> drawParts;
+        if (isGui) {
+            drawParts = parts;
+        } else {
+            java.util.Set<String> sheathIds = com.morrow.glorymod.weapon.SheathState.sheathPartIds(stack, parts);
+            drawParts = parts.stream().filter(p -> !sheathIds.contains(p.partId())).toList();
+        }
         this.animatable = (ModularWeaponItem) stack.getItem();
         this.currentItemStack = stack;
         this.renderPerspective = transformType;
-        boolean isGui = transformType == ItemDisplayContext.GUI;
-
-        List<PartState> parts = progress.parts();
-        // docs/60 M4：手持/第一人称隐藏刀鞘部件（刀出鞘）；GUI 图标显示含鞘全貌
-        boolean showSheath = transformType == ItemDisplayContext.GUI;
-        List<PartState> drawParts = showSheath ? parts : parts.stream()
-                .filter(p -> !com.morrow.glorymod.material.SlotRoles.isSheath(p)).toList();
         WeaponForms forms = stack.get(ModDataComponents.WEAPON_FORMS.get());
         // docs/60 M5：双持生效且当前为主手上下文时只画右手组（左手组由 DualWieldRenderer 按左锚点/左手姿态单独绘制）
         com.morrow.glorymod.weapon.DualWield dualForRender = forms != null && forms.currentForm() != null
@@ -148,10 +162,10 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
         TransformData ho = wm.handPoseOffset();
         Quaternionf hoq = new Quaternionf(ho.qx(), ho.qy(), ho.qz(), ho.qw()).normalize();
         Matrix4f handOffsetInv = new Matrix4f().translate(ho.px(), ho.py(), ho.pz()).rotate(hoq).invert();
-        Matrix4f anchorInv = new Matrix4f(handOffsetInv).mul(new Matrix4f(toMatrix(anchorTf)).invert());
+        Matrix4f anchorInv = new Matrix4f(handOffsetInv).mul(new Matrix4f(rigidMatrix(anchorTf)).invert());
 
         // 缩放比例与基础锚点固定由形态 0 原始姿态决定（绝不因切换形态或切换提交改变整把武器的缩放比例）
-        Matrix4f baseAnchorInv = new Matrix4f(toMatrix(baseMap.getOrDefault(anchorId, TransformData.IDENTITY))).invert();
+        Matrix4f baseAnchorInv = new Matrix4f(rigidMatrix(baseMap.getOrDefault(anchorId, TransformData.IDENTITY))).invert();
         float bMinX = Float.MAX_VALUE, bMinY = Float.MAX_VALUE, bMinZ = Float.MAX_VALUE;
         float bMaxX = -Float.MAX_VALUE, bMaxY = -Float.MAX_VALUE, bMaxZ = -Float.MAX_VALUE;
         float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, minZ = Float.MAX_VALUE;
@@ -260,13 +274,30 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
      */
     public static void renderStowed(PoseStack poseStack, MultiBufferSource bufferSource, ItemStack stack,
                                     int packedLight, int packedOverlay) {
+        renderStowed(poseStack, bufferSource, stack, packedLight, packedOverlay, false);
+    }
+
+    /**
+     * 入鞘/挂腰渲染重载（docs/67）：{@code sheathOnly=true} 时只绘制刀鞘部件（打刀出鞘时腰间空鞘），
+     * 位置与缩放仍按整把武器计算，保证空鞘与带鞘武器处于同一挂点位置。
+     */
+    public static void renderStowed(PoseStack poseStack, MultiBufferSource bufferSource, ItemStack stack,
+                                    int packedLight, int packedOverlay, boolean sheathOnly) {
         WeaponMeshes wm = stack.get(ModDataComponents.WEAPON_MESHES.get());
         AssemblyProgress progress = stack.get(ModDataComponents.ASSEMBLY_PROGRESS.get());
-        com.morrow.glorymod.blueprint.BlueprintStowed stowed = stack.get(ModDataComponents.WEAPON_STOWED.get());
+        com.morrow.glorymod.blueprint.BlueprintStowed stowed = com.morrow.glorymod.weapon.SheathState.stowedOrDefault(stack);
         if (wm == null || wm.meshes().isEmpty() || progress == null || progress.parts().isEmpty() || stowed == null) {
             return;
         }
         List<PartState> parts = progress.parts();
+        List<PartState> drawParts = parts;
+        if (sheathOnly) {
+            java.util.Set<String> sheathIds = com.morrow.glorymod.weapon.SheathState.sheathPartIds(stack, parts);
+            drawParts = parts.stream().filter(p -> sheathIds.contains(p.partId())).toList();
+            if (drawParts.isEmpty()) {
+                return;
+            }
+        }
         WeaponForms forms = stack.get(ModDataComponents.WEAPON_FORMS.get());
         Map<String, TransformData> transforms = forms != null ? forms.basePartTransforms(parts) : fallbackBaseMap(parts);
 
@@ -286,7 +317,7 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
         TransformData ho = wm.handPoseOffset();
         Quaternionf hoq = new Quaternionf(ho.qx(), ho.qy(), ho.qz(), ho.qw()).normalize();
         Matrix4f handOffsetInv = new Matrix4f().translate(ho.px(), ho.py(), ho.pz()).rotate(hoq).invert();
-        Matrix4f anchorInv = new Matrix4f(handOffsetInv).mul(new Matrix4f(toMatrix(anchorTf)).invert());
+        Matrix4f anchorInv = new Matrix4f(handOffsetInv).mul(new Matrix4f(rigidMatrix(anchorTf)).invert());
 
         float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, minZ = Float.MAX_VALUE;
         float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
@@ -321,7 +352,7 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
         pose.mul(root);
         poseStack.pushPose();
         poseStack.mulPose(pose);
-        drawParts(poseStack, bufferSource, parts, partMeshes, localBounds, transforms, wm,
+        drawParts(poseStack, bufferSource, drawParts, partMeshes, localBounds, transforms, wm,
                 packedLight, packedOverlay, stack.hasFoil());
         poseStack.popPose();
     }
@@ -373,11 +404,11 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
         TransformData ho = dual.offhandPoseOffset();
         Quaternionf hoq = new Quaternionf(ho.qx(), ho.qy(), ho.qz(), ho.qw()).normalize();
         Matrix4f handOffsetInv = new Matrix4f().translate(ho.px(), ho.py(), ho.pz()).rotate(hoq).invert();
-        Matrix4f anchorInv = new Matrix4f(handOffsetInv).mul(new Matrix4f(toMatrix(anchorTf)).invert());
+        Matrix4f anchorInv = new Matrix4f(handOffsetInv).mul(new Matrix4f(rigidMatrix(anchorTf)).invert());
 
         // 缩放基准按左手组自身基础姿态（与主手同样算法，切换形态不改变左手的整体缩放）
         TransformData baseAnchorTf = baseMap.getOrDefault(anchorId, TransformData.IDENTITY);
-        Matrix4f baseAnchorInv = new Matrix4f(toMatrix(baseAnchorTf)).invert();
+        Matrix4f baseAnchorInv = new Matrix4f(rigidMatrix(baseAnchorTf)).invert();
         float bMinX = Float.MAX_VALUE, bMinY = Float.MAX_VALUE, bMinZ = Float.MAX_VALUE;
         float bMaxX = -Float.MAX_VALUE, bMaxY = -Float.MAX_VALUE, bMaxZ = -Float.MAX_VALUE;
         for (PartState p : leftParts) {
@@ -582,5 +613,15 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
     private static Matrix4f toMatrix(TransformData t) {
         Quaternionf q = new Quaternionf(t.qx(), t.qy(), t.qz(), t.qw()).normalize();
         return new Matrix4f().translate(t.px(), t.py(), t.pz()).rotate(q).scale(t.sx(), t.sy(), t.sz());
+    }
+
+    /**
+     * 仅平移+旋转的刚体矩阵（不含缩放）。docs/67 修复：握持锚点部件在蓝图里被非均匀缩放（如拉长握柄）时，
+     * 若锚点逆矩阵带缩放会把整把武器全局压扁/拉伸，再经 uniformScale 归一后表现为实际武器比蓝图更粗。
+     * 对齐到锚点握持坐标系只应使用刚体逆变换，各部件自身缩放仍由各自变换保留。
+     */
+    private static Matrix4f rigidMatrix(TransformData t) {
+        Quaternionf q = new Quaternionf(t.qx(), t.qy(), t.qz(), t.qw()).normalize();
+        return new Matrix4f().translate(t.px(), t.py(), t.pz()).rotate(q);
     }
 }

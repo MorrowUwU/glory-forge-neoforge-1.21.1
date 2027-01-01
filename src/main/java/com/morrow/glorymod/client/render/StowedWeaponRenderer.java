@@ -8,6 +8,7 @@ import com.morrow.glorymod.part.PartState;
 import com.morrow.glorymod.registry.ModDataComponents;
 import com.morrow.glorymod.weapon.AssemblyProgress;
 import com.morrow.glorymod.weapon.ModularWeaponItem;
+import com.morrow.glorymod.weapon.SheathState;
 import com.morrow.glorymod.weapon.WeaponMeshes;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
@@ -23,7 +24,13 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderPlayerEvent;
 
 /**
- * 入鞘展示渲染（docs/60 M4）：玩家未手持这把带鞘武器时，把它挂在腰间/背后（第三人称，含其他玩家）。
+ * 入鞘展示渲染（docs/60 M4 / docs/67 打刀）：
+ *
+ * <ul>
+ *   <li>普通带鞘武器：未手持时挂腰/背（第三人称，含其他玩家）；</li>
+ *   <li>打刀（刃鞘武器）：入鞘时整把带鞘武器挂腰且主手隐藏；出鞘时主手画刀身、腰间只挂空鞘；</li>
+ *   <li>切换快捷栏/进背包自动收刀，背包中按整把带鞘武器挂腰。</li>
+ * </ul>
  *
  * <p>几何基准与 {@code LivingEntityRenderer.render} 的模型前缀一致（缩放 → 身体朝向 → Y 翻转 → 下移 1.501），
  * 再取 {@code PlayerModel.body} 部件变换到躯干坐标系；挂点偏移与 {@code stowed.transform} 相对姿态由
@@ -35,17 +42,21 @@ public final class StowedWeaponRenderer {
     private StowedWeaponRenderer() {
     }
 
+    private record StowedView(ItemStack stack, boolean sheathOnly) {
+    }
+
     @SubscribeEvent
     public static void onRenderPlayerPost(RenderPlayerEvent.Post event) {
         Player player = event.getEntity();
         if (player == null || !GloryConfig.SHEATH_ON_BODY.get()) {
             return;
         }
-        ItemStack stowed = findStowedWeapon(player);
-        if (stowed.isEmpty()) {
+        StowedView view = findStowedView(player);
+        if (view == null) {
             return;
         }
-        BlueprintStowed st = stowed.get(ModDataComponents.WEAPON_STOWED.get());
+        ItemStack stowed = view.stack();
+        BlueprintStowed st = SheathState.stowedOrDefault(stowed);
         if (st == null) {
             return;
         }
@@ -67,35 +78,51 @@ public final class StowedWeaponRenderer {
             case BlueprintStowed.BACK -> ps.translate(0.0f, 0.42f, 0.22f);
             default -> ps.translate(0.30f, 0.62f, 0.04f);
         }
-        WeaponBlueprintRenderer.renderStowed(ps, buffer, stowed, event.getPackedLight(), OverlayTexture.NO_OVERLAY);
+        WeaponBlueprintRenderer.renderStowed(ps, buffer, stowed, event.getPackedLight(), OverlayTexture.NO_OVERLAY,
+                view.sheathOnly());
         ps.popPose();
     }
 
-    /** 主手正拿着带鞘武器时不挂腰间；否则按副手 → 快捷栏 → 背包顺序取第一把带 stowed 且含 sheath 部件的武器。 */
-    private static ItemStack findStowedWeapon(Player player) {
+    /**
+     * 找到应挂在腰间的武器视图：
+     * <ul>
+     *   <li>主手为打刀：入鞘 → 整把带鞘（FULL）；出鞘 → 仅空鞘（SHEATH_ONLY）；</li>
+     *   <li>主手为普通带鞘武器（旧 M4 可选鞘）→ 不挂腰（鞘随手持隐藏）；</li>
+     *   <li>副手/快捷栏/背包 → 按整把带鞘武器挂腰。</li>
+     * </ul>
+     */
+    private static StowedView findStowedView(Player player) {
         ItemStack main = player.getMainHandItem();
         if (isStowedCandidate(main)) {
-            return ItemStack.EMPTY;
+            boolean sheathWeapon = SheathState.requiresSheath(main);
+            if (!sheathWeapon) {
+                return null;
+            }
+            SheathState.StowedMode mode = SheathState.stowedMode(true, SheathState.isDrawn(main), true);
+            if (mode == SheathState.StowedMode.NONE) {
+                return null;
+            }
+            return new StowedView(main, mode == SheathState.StowedMode.SHEATH_ONLY);
         }
         ItemStack off = player.getOffhandItem();
         if (isStowedCandidate(off)) {
-            return off;
+            return new StowedView(off, false);
         }
         var inv = player.getInventory();
         for (int i = 0; i < inv.getContainerSize(); i++) {
             ItemStack s = inv.getItem(i);
             if (isStowedCandidate(s)) {
-                return s;
+                return new StowedView(s, false);
             }
         }
-        return ItemStack.EMPTY;
+        return null;
     }
 
     private static boolean isStowedCandidate(ItemStack stack) {
         if (stack == null || stack.isEmpty() || !(stack.getItem() instanceof ModularWeaponItem)) {
             return false;
         }
-        if (stack.get(ModDataComponents.WEAPON_STOWED.get()) == null) {
+        if (SheathState.stowedOrDefault(stack) == null) {
             return false;
         }
         WeaponMeshes wm = stack.get(ModDataComponents.WEAPON_MESHES.get());

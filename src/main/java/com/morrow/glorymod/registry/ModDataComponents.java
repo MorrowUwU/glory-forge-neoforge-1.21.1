@@ -95,6 +95,15 @@ public final class ModDataComponents {
                     .persistent(com.mojang.serialization.Codec.BOOL)
                     .networkSynchronized(net.minecraft.network.codec.ByteBufCodecs.BOOL));
 
+    /**
+     * 打刀拔刀状态（docs/67）：true=出鞘（主手画刀身、腰间挂空鞘），false=入鞘（主手隐藏、腰间挂整把带鞘武器）。
+     * 仅核心槽含 sheath 的武器类型（打刀）使用；缺省视为出鞘。
+     */
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<Boolean>> WEAPON_DRAWN =
+            COMPONENTS.registerComponentType("weapon_drawn", builder -> builder
+                    .persistent(com.mojang.serialization.Codec.BOOL)
+                    .networkSynchronized(net.minecraft.network.codec.ByteBufCodecs.BOOL));
+
     /** 打磨度（0..1）：用武器造成伤害或消耗耐久积累，满 100% 可对已抛光部件进行一次「打磨提升」（docs/54-A2-v3）。 */
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<Float>> POLISH_CHARGE =
             COMPONENTS.registerComponentType("polish_charge", builder -> builder

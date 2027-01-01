@@ -66,7 +66,8 @@ public final class GloryData {
     }
 
     public static PartTemplateDef partTemplate(ResourceLocation id) {
-        return partTemplates.get(id);
+        // 不可变 Map（Map.of）用 null 作为 key 调 get 会抛 NPE（场景参考方块无模板时曾触发，docs/67 修订）
+        return id == null ? null : partTemplates.get(id);
     }
 
     /** 重载监听与单元测试用：整表替换。 */

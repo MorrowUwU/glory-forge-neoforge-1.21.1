@@ -94,6 +94,14 @@ public record WeaponTypeDef(
     }
 
     /**
+     * 是否为「刃鞘武器」（docs/67）：核心槽位声明包含 sheath（如打刀），刀鞘为必需且唯一的核心部件。
+     * 只有这类武器类型才允许拥有刀鞘槽位/刀鞘部件。
+     */
+    public boolean requiresSheath() {
+        return effectiveCoreSlots().contains(com.morrow.glorymod.material.SlotRoles.SHEATH_SLOT);
+    }
+
+    /**
      * 原版机制绑定：behavior=行为键（bow/crossbow/trident/mace/pickaxe/shovel/hoe/shears/sword/axe，空则按 weaponType 文件名）；
      * mineTag=挖掘方块 tag id（空则按行为默认）；chainMine=是否按主导材料 mining.range 做范围连锁挖掘；
      * useAnim=蓄力动画（bow/crossbow/spear/none，空则按行为默认）。

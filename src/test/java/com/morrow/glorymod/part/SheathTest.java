@@ -20,6 +20,7 @@ import com.morrow.glorymod.form.FloatingCheck;
 import com.morrow.glorymod.geometry.PartMeshData;
 import com.morrow.glorymod.material.AttributeResolver;
 import com.morrow.glorymod.material.SlotRoles;
+import com.morrow.glorymod.weapon.SheathState;
 import com.morrow.glorymod.weapon.WeaponReach;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +34,7 @@ import org.junit.jupiter.api.Test;
 class SheathTest {
 
     private static final ResourceLocation SWORD = id("glory_forge:sword");
+    private static final ResourceLocation KATANA = id("glory_forge:uchigatana");
     private static final ResourceLocation IRON = id("glory_forge:iron");
     private static final ResourceLocation TPL_BLADE = id("glory_forge:standard_blade");
     private static final ResourceLocation TPL_SHEATH = id("glory_forge:standard_sheath");
@@ -59,7 +61,10 @@ class SheathTest {
         GloryData.setWeaponTypes(Map.of(
                 SWORD, new WeaponTypeDef("Sword", List.of("blade", "guard", "grip", "pommel"),
                         Map.of("attack", 1.0, "attackSpeed", -2.4), List.of("sword_dig", "sword_sweep"),
-                        null, false, 1.0f)));
+                        null, false, 1.0f),
+                KATANA, new WeaponTypeDef("Uchigatana", List.of("blade", "guard", "grip", "pommel", "sheath"),
+                        Map.of("attack", 1.0, "attackSpeed", -2.4), List.of("sword_dig", "sword_sweep"),
+                        null, false, 1.0f, null, List.of("blade", "sheath"))));
         GloryData.setWeaponBases(Map.of());
         GloryData.setSamples(Map.of());
     }
@@ -203,10 +208,12 @@ class SheathTest {
         assertEquals(BlueprintStowed.WAIST_LEFT, new BlueprintStowed("nonsense", pose).anchor(), "未知挂点回退左腰");
         assertEquals(BlueprintStowed.WAIST_RIGHT, new BlueprintStowed(BlueprintStowed.WAIST_LEFT, pose).nextAnchor());
 
-        Blueprint bp = BlueprintEdits.createEmpty(id("glory_forge:sheath_bp"), "鞘测试", SWORD);
-        assertTrue(bp.manifest().slotTemplates().containsKey("sheath"), "槽位模板表包含 sheath");
-        assertFalse(bp.manifest().requiredSlots().contains("sheath"), "鞘是可选的，不占必需槽");
+        Blueprint bp = BlueprintEdits.createEmpty(id("glory_forge:sheath_bp"), "鞘测试", KATANA);
+        assertTrue(bp.manifest().slotTemplates().containsKey("sheath"), "打刀槽位模板表包含 sheath");
+        assertTrue(bp.manifest().requiredSlots().contains("sheath"), "打刀刀鞘是必需核心槽");
         assertTrue(bp.manifest().stowed().isEmpty(), "缺省不入鞘");
+        Blueprint swordBp = BlueprintEdits.createEmpty(id("glory_forge:sheath_bp_sword"), "剑测试", SWORD);
+        assertFalse(swordBp.manifest().slotTemplates().containsKey("sheath"), "普通剑不再自动带刀鞘槽");
 
         Blueprint with = BlueprintEdits.withStowed(bp, stowed).orElseThrow();
         assertEquals(BlueprintStowed.BACK, with.manifest().stowed().orElseThrow().anchor());
@@ -222,5 +229,39 @@ class SheathTest {
         assertTrue(BlueprintManifest.CODEC.parse(JsonOps.INSTANCE, mjson).result().orElseThrow().stowed().isEmpty(),
                 "旧蓝图无 stowed 字段仍可解析");
         assertTrue(BlueprintEdits.withStowed(with, null).orElseThrow().manifest().stowed().isEmpty(), "清除入鞘");
+    }
+
+    @Test
+    void uchigatanaSheathIsCoreUniqueAndRestrictedToKatana() {
+        assertTrue(com.morrow.glorymod.material.SheathRules.typeRequiresSheath(KATANA));
+        assertFalse(com.morrow.glorymod.material.SheathRules.typeRequiresSheath(SWORD));
+        assertTrue(com.morrow.glorymod.material.SheathRules.slotAllowedForType(KATANA, "sheath"));
+        assertFalse(com.morrow.glorymod.material.SheathRules.slotAllowedForType(SWORD, "sheath"));
+
+        Blueprint katana = BlueprintEdits.createEmpty(id("glory_forge:katana_bp"), "打刀", KATANA);
+        assertTrue(katana.manifest().requiredSlots().containsAll(List.of("blade", "sheath", "grip")),
+                "打刀必需槽含 blade/sheath/grip");
+        // 普通剑不能添加刀鞘部件
+        Blueprint sword = BlueprintEdits.createEmpty(id("glory_forge:sword_bp"), "剑", SWORD);
+        assertTrue(BlueprintEdits.addPart(sword, "sh", "sheath", TPL_SHEATH, 288, Optional.empty(),
+                new float[]{0.1f, 0.85f, 0.06f}, Optional.empty()).isEmpty(), "普通剑拒绝添加刀鞘");
+        // 打刀可以添加一个刀鞘部件，但核心槽唯一，不能添加第二个
+        Blueprint withSheath = BlueprintEdits.addPart(katana, "sh", "sheath", TPL_SHEATH, 288, Optional.empty(),
+                new float[]{0.1f, 0.85f, 0.06f}, Optional.empty()).orElseThrow();
+        assertTrue(withSheath.parts().stream().anyMatch(e -> "sh".equals(e.part().id())));
+        assertTrue(BlueprintEdits.addPart(withSheath, "sh2", "sheath", TPL_SHEATH, 288, Optional.empty(),
+                new float[]{0.1f, 0.85f, 0.06f}, Optional.empty()).isEmpty(), "刀鞘核心槽只能有一个部件");
+        assertTrue(BlueprintEdits.isCoreSlotConflict(withSheath, null, "sheath"));
+
+        // 拔刀状态纯规则
+        assertTrue(SheathState.drawnOrDefault(null), "缺省视为出鞘");
+        assertFalse(SheathState.drawnOrDefault(false));
+        assertTrue(SheathState.hideInHand(true, false), "入鞘时主手隐藏");
+        assertFalse(SheathState.hideInHand(true, true));
+        assertFalse(SheathState.hideInHand(false, false), "非刃鞘武器不隐藏");
+        assertEquals(SheathState.StowedMode.FULL, SheathState.stowedMode(true, false, true), "入鞘：腰间整把带鞘");
+        assertEquals(SheathState.StowedMode.SHEATH_ONLY, SheathState.stowedMode(true, true, true), "出鞘：腰间仅空鞘");
+        assertEquals(SheathState.StowedMode.NONE, SheathState.stowedMode(false, true, true), "旧式可选鞘武器手持不挂腰");
+        assertEquals(SheathState.StowedMode.FULL, SheathState.stowedMode(true, true, false), "背包中始终整把带鞘");
     }
 }
