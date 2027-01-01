@@ -70,11 +70,7 @@ public final class BlueprintEdits {
                     slotTemplates.put(s, tpl);
                 }
             }
-            // docs/60 M4：刀鞘槽位（可选槽，不占必需槽）
-            ResourceLocation sheathTpl = findTemplateForSlot(com.morrow.glorymod.material.SlotRoles.SHEATH_SLOT);
-            if (sheathTpl != null) {
-                slotTemplates.putIfAbsent(com.morrow.glorymod.material.SlotRoles.SHEATH_SLOT, sheathTpl);
-            }
+            // docs/67：刀鞘槽位仅对核心槽位声明 sheath 的武器类型（打刀）开放，不再给所有武器加 sheath 模板
         }
         BlueprintManifest manifest = new BlueprintManifest(
                 BlueprintMigrations.CURRENT_VERSION, blueprintId, name == null || name.isBlank() ? "新图纸" : name,
@@ -237,6 +233,10 @@ public final class BlueprintEdits {
         boolean cube = shape == PartShape.CUBE;
         if (bp == null || bp.parts().size() >= MAX_PARTS || !isValidPartId(partId) || !isValidSlot(slot)
                 || templateId == null || (cube && (budgetMb <= 0 || budgetMb > MAX_BUDGET_MB))) {
+            return Optional.empty();
+        }
+        // docs/67：只有核心槽位声明 sheath 的武器类型（打刀）才允许添加刀鞘部件
+        if (!com.morrow.glorymod.material.SheathRules.slotAllowedForType(bp.manifest().primaryWeaponType(), slot)) {
             return Optional.empty();
         }
         if (isCoreSlotConflict(bp, null, slot)) {
@@ -465,6 +465,10 @@ public final class BlueprintEdits {
             }
         }
         if (tpl == null || tpl.template() == null || !isValidSlot(tpl.slot())) {
+            return Optional.empty();
+        }
+        // docs/67：非刃鞘武器类型不允许复制刀鞘模板
+        if (!com.morrow.glorymod.material.SheathRules.templateAllowedForType(bp.manifest().primaryWeaponType(), tpl.slot())) {
             return Optional.empty();
         }
         int room = MAX_PARTS - bp.parts().size();
@@ -1078,8 +1082,11 @@ public final class BlueprintEdits {
         ResourceLocation oldType = m.primaryWeaponType();
         WeaponTypeDef wt = GloryData.weaponType(weaponType);
         List<String> allowedSlots = new ArrayList<>(wt != null ? wt.effectiveSlots() : List.of());
-        if (!allowedSlots.contains(com.morrow.glorymod.material.SlotRoles.SHEATH_SLOT)) {
-            allowedSlots.add(com.morrow.glorymod.material.SlotRoles.SHEATH_SLOT);
+        // docs/67：只有核心槽含 sheath 的武器类型（打刀）才拥有 sheath 槽位；类型未知时保留旧行为
+        if (wt == null || wt.requiresSheath()) {
+            if (!allowedSlots.contains(com.morrow.glorymod.material.SlotRoles.SHEATH_SLOT)) {
+                allowedSlots.add(com.morrow.glorymod.material.SlotRoles.SHEATH_SLOT);
+            }
         }
         Set<String> allowedSet = new HashSet<>(allowedSlots);
 

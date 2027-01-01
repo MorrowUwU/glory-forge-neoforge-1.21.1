@@ -242,12 +242,12 @@ public final class AssemblyService {
             return;
         }
         if(quality<0){success.run();return;}
-        // docs/54-E：复杂度 → 材料品级门槛；不足时品质上限打折并把各部件完整度上限按同一倍率下调（只降不升）
+        // docs/54-E 修订（docs/67）：复杂度 → 材料品级门槛只作用于品级不足的那个部件自身完整度上限（只降不升），
+        // 不再用单个部件的品级不足去压低整把武器的全局品质；其他部件与锤击品质不受牵连。
         List<PartState> forgeParts = effectiveParts;
         var gradeChecks = com.morrow.glorymod.material.MaterialGradeRules.evaluateAll(forgeBp, forgeParts);
         float gradeFactor = com.morrow.glorymod.material.MaterialGradeRules.minFactor(gradeChecks);
         if (gradeFactor < 1f) {
-            quality = Math.min(quality, gradeFactor);
             forgeParts = com.morrow.glorymod.material.MaterialGradeRules.applyIntegrity(forgeParts, gradeChecks);
         }
         double baseEfficiency = com.morrow.glorymod.blueprint.WeaponBaseRules.efficiencyOf(baseDef);

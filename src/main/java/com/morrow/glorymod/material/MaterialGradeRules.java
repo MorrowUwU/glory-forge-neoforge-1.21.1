@@ -20,7 +20,8 @@ import java.util.Map;
  *   <li>单件复杂度 c（{@link Complexity#itemComplexity}，1..8）映射到所需材料品级：
  *       c=1~2→1 品，c=3~4→2 品，c=5~6→3 品，c=7~8→4 品；材料品级 1..5（未声明 grade 视为 1）。</li>
  *   <li>部件实际品级 = 各填充材料品级按体积占比加权平均并四舍五入；未填材料记 0。</li>
- *   <li>每缺 1 品，锻造品质上限与部件完整度上限乘以 0.85（−15%），最低 0.50（缺 4 品以上封底）。</li>
+ *   <li>每缺 1 品，该部件自身完整度上限乘以 0.85（−15%），最低 0.50（缺 4 品以上封底）；
+ *       只影响品级不足的该部件，不影响整把武器的全局品质与其它部件（2027-01-01 修订）。</li>
  * </ul>
  */
 public final class MaterialGradeRules {
@@ -75,7 +76,7 @@ public final class MaterialGradeRules {
         return Math.max(1, Math.min(MAX_GRADE, (int) Math.round(sum / vol)));
     }
 
-    /** 品质/完整度上限倍率：缺 1 品 ×0.85、缺 2 品 ×0.70、缺 3 品 ×0.55、缺 4 品 ×0.50（封底）。 */
+    /** 该部件完整度上限倍率：缺 1 品 ×0.85、缺 2 品 ×0.70、缺 3 品 ×0.55、缺 4 品 ×0.50（封底）；不影响全局品质。 */
     public static float factor(int requiredGrade, int actualGrade) {
         int d = Math.max(0, requiredGrade - actualGrade);
         if (d <= 0) {
@@ -182,7 +183,7 @@ public final class MaterialGradeRules {
                 sb.append("；");
             }
             sb.append(c.partId()).append(" 需 ").append(c.requiredGrade()).append(" 品 / 当前 ")
-                    .append(c.actualGrade()).append(" 品（品质与完整度上限 −")
+                    .append(c.actualGrade()).append(" 品（该部件完整度上限 −")
                     .append(Math.round((1f - c.factor()) * 100f)).append("%）");
             n++;
             if (n >= 4) {

@@ -35,6 +35,14 @@ public final class GloryConfig {
     // [render]
     public static final ModConfigSpec.BooleanValue SHEATH_ON_BODY;
 
+    // [dbe] 星火引擎（DBE）动作软兼容（docs/67）：拔刀/收刀/攻击动作 id 对应 DBE 里制作的动作
+    public static final ModConfigSpec.BooleanValue DBE_ENABLED;
+    public static final ModConfigSpec.ConfigValue<String> DBE_PACK_ID;
+    public static final ModConfigSpec.ConfigValue<String> DBE_SLOT_ID;
+    public static final ModConfigSpec.ConfigValue<String> DBE_DRAW_ACTION;
+    public static final ModConfigSpec.ConfigValue<String> DBE_SHEATHE_ACTION;
+    public static final ModConfigSpec.ConfigValue<String> DBE_ATTACK_ACTION;
+
     // [form]
     public static final ModConfigSpec.DoubleValue FORM_STATIC_INHERIT;
     public static final ModConfigSpec.DoubleValue FORM_MOVED_INHERIT;
@@ -121,6 +129,17 @@ public final class GloryConfig {
 
         B.push("render");
         SHEATH_ON_BODY = B.comment("Show sheathed modular weapons on the player's waist/back when not held (docs/60 M4)").define("sheathOnBody", true);
+        B.pop();
+
+        B.push("dbe");
+        DBE_ENABLED = B.comment("Soft-compat with DBE (星火引擎): play DBE actions for uchigatana draw/sheathe/attack when DBE is installed (docs/67)")
+                .define("enabled", true);
+        DBE_PACK_ID = B.comment("DBE action pack id (DBE 动作包 id)").define("packId", "default");
+        DBE_SLOT_ID = B.comment("DBE action slot id (DBE 动作槽位 id，默认原生技能槽 __dbe_native_skill)")
+                .define("slotId", "__dbe_native_skill");
+        DBE_DRAW_ACTION = B.comment("DBE action id played when drawing the blade (拔刀动作)").define("drawAction", "katana_draw");
+        DBE_SHEATHE_ACTION = B.comment("DBE action id played when sheathing (收刀动作)").define("sheatheAction", "katana_sheathe");
+        DBE_ATTACK_ACTION = B.comment("DBE action id played on attack while drawn (攻击动作)").define("attackAction", "katana_attack");
         B.pop();
 
         B.push("form");

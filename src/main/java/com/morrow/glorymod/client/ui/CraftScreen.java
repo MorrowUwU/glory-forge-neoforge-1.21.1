@@ -492,11 +492,18 @@ public final class CraftScreen extends Screen {
                     int bx=groupsShown==1?55:(gi==0?9:151), bw2=groupsShown==1?190:140;
                     button(g,bx,86,bw2,"追加"+grp+"组 · "+name(r.extra)+"×"+grp,()->{extraGroups=grp;begin(4);});
                 }
+                List<String> gradeLines=new ArrayList<>();
                 for(int i=1;i<v.details().size();i++){
                     String line=v.details().get(i);
-                    if(line.startsWith("品级不足")){
-                        center(g,114,font.plainSubstrByWidth(line,bw-24),DANGER);
-                        break;
+                    if(line.startsWith("品级不足"))gradeLines.add(line);
+                }
+                if(!gradeLines.isEmpty()){
+                    List<net.minecraft.util.FormattedCharSequence> wrapped=font.split(Component.literal(String.join(" · ",gradeLines)),bw-16);
+                    int wy=107;
+                    for(int wi=0;wi<Math.min(2,wrapped.size());wi++){
+                        var seq=wrapped.get(wi);
+                        g.drawString(font,seq,x+(bw-font.width(seq))/2,y+wy,DANGER,false);
+                        wy+=10;
                     }
                 }
             }

@@ -227,7 +227,11 @@ class MaterialMiningAndAreaTest {
                 wts.put(p.getFileName().toString().replace(".json", ""), def);
             }
         }
-        assertEquals(10, wts.size(), "Expected 10 bundled weapon types");
+        assertEquals(11, wts.size(), "Expected 11 bundled weapon types (includes uchigatana, docs/67)");
+        assertNotNull(wts.get("uchigatana"), "Missing uchigatana weapon type");
+        assertTrue(wts.get("uchigatana").requiresSheath(), "uchigatana must declare sheath as core slot");
+        assertEquals("sword", wts.get("uchigatana").mechanics().behavior());
+        assertFalse(wts.get("sword").requiresSheath(), "普通剑不要求刀鞘核心槽");
         for (String k : List.of("bow", "crossbow", "trident", "mace", "pickaxe", "shovel", "hoe", "shears")) {
             assertNotNull(wts.get(k), "Missing weapon type " + k);
             assertEquals(k, wts.get(k).mechanics().behavior());
