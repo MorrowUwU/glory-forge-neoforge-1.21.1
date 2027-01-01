@@ -30,6 +30,10 @@ public final class Rules {
                 if(r.runePortalDecoy==null||r.runePortalDecoy.length!=3) r.runePortalDecoy=d.runePortalDecoy;
                 if(r.runePortalMinSkip<=0) r.runePortalMinSkip=d.runePortalMinSkip;
                 if(r.runePortalMaxSkip<r.runePortalMinSkip) r.runePortalMaxSkip=d.runePortalMaxSkip;
+                if(r.runeMazeBase<=0) r.runeMazeBase=d.runeMazeBase;
+                if(r.runeMazeStep<0) r.runeMazeStep=d.runeMazeStep;
+                if(r.runeEyesBase<=0) r.runeEyesBase=d.runeEyesBase;
+                if(r.runeEyesStep<0) r.runeEyesStep=d.runeEyesStep;
             }
             if(r!=null && r.caps.length==3 && r.caps[0]>0 && r.caps[0]<=r.caps[1] && r.caps[1]<1 && r.caps[2]==1 && r.runes.length>0 && r.runes.length<=16 && r.periodMs>500 && r.complexityPerHit>0 && r.partsPerHit>0 && r.maxBaseHits>=2 && r.complexityPeriodMs>=0 && r.complexityWindowFactor>=0 && r.overchargePerHit>=0 && r.maxExtraGroups>=1 && r.maxQuality>=1 && r.good>=r.perfect && r.perfect>0 && r.decayAt>0 && r.polishMs>0 && r.mazeMs>0 && r.retryCap>0 && r.polishSlots>0 && r.durabilityLock>=1 && r.switchCost>=0 && r.mazeFacesStep>0 && r.facesPerLevel>0 && r.minPeriodMs>0 && r.extraHits>0 && r.minimumIntegrity>=0 && r.minimumIntegrity<=1 && r.guarantee<r.floor && r.polishGain>=0 && r.polishImproveScale>=0 && r.polishMax>0 && r.polishCost!=null && r.polishChargePerDurability>=0 && r.polishChargePerHit>=0
                 && r.polishQualitySigma>0 && r.polishQualityMin>0 && r.polishQualityMin<=1 && r.polishQualityMean>=r.polishQualityMin && r.polishQualityMean<=1
@@ -37,6 +41,7 @@ public final class Rules {
                 && r.runePortalPairs!=null && r.runePortalPairs.length==3 && Arrays.stream(r.runePortalPairs).allMatch(n->n>=0&&n<=2)
                 && r.runePortalOptional!=null && r.runePortalOptional.length==3 && r.runePortalLock!=null && r.runePortalLock.length==3 && r.runePortalDecoy!=null && r.runePortalDecoy.length==3
                 && r.runePortalMinSkip>=1 && r.runePortalMaxSkip>=r.runePortalMinSkip && r.runePortalMaxSkip<=24
+                && r.runeMazeBase>=5 && r.runeMazeStep>=0 && r.runeMazeBase+2*r.runeMazeStep<=19 && r.runeEyesBase>=1 && r.runeEyesStep>=0 && r.runeEyesBase+2*r.runeEyesStep<=9
                 && Arrays.stream(r.runes).allMatch(n->n!=null&&n.name!=null&&n.template!=null&&n.cost!=null&&n.effect!=null&&n.amount>=0&&n.level>0&&n.weight>=0&&n.weight<=1))return r;
         } catch(Exception ex){com.morrow.glorymod.GloryForge.LOGGER.warn("工艺配置读取失败",ex);}
         return defaults;
@@ -67,6 +72,8 @@ public final class Rules {
     public float runeSlack=.15f, runeObstacleBase=.30f, runeObstacleStep=.06f;
     /** 灵纹迷宫（docs/59 v2）：死胡同编织比例 = runeBraidBase + 难度 × runeBraidStep（0.45/0.35/0.25，越大回路越多越好走）；最短解目标长度 = [runePathMin, runePathMax] × n 步。 */
     public float runeBraidBase=.45f, runeBraidStep=-.10f, runePathMin=2.0f, runePathMax=2.8f;
+    /** 灵纹迷宫棋盘尺寸与符眼数（docs/62 起可调）：n = runeMazeBase + 难度 × runeMazeStep（默认 9/11/13），符眼 = runeEyesBase + 难度 × runeEyesStep（默认 3/4/5）。 */
+    public int runeMazeBase=9, runeMazeStep=2, runeEyesBase=3, runeEyesStep=1;
     /** 灵纹迷宫传送阵（docs/60）：按难度 [普通,困难,极限]
      *  - runePortalPairs：传送阵对数（普通 1 / 困难 1 / 极限 2）；
      *  - runePortalOptional：该难度传送阵放在见证路径之外作「可选捷径」，par 仍按不传送计（普通）；

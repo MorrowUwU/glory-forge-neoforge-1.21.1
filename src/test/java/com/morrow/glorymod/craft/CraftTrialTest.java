@@ -439,6 +439,25 @@ class CraftTrialTest {
     }
 
     @Test
+    void runeMazeSizeAndEyesFollowRulesConfig() {
+        Rules r = new Rules();
+        r.runeMazeBase = 7; r.runeMazeStep = 1; r.runeEyesBase = 2; r.runeEyesStep = 1;
+        for (int d = 0; d < 3; d++) {
+            int n = 7 + d, eyes = 2 + d;
+            int minLen = Math.round(r.runePathMin * n), maxLen = Math.round(r.runePathMax * n);
+            for (int seed = 0; seed < 24; seed++) {
+                Trial t = trial("rune", d, seed, r);
+                assertEquals(n, t.cols, "configured maze size");
+                assertEquals(eyes, t.rows, "configured eye count");
+                assertEquals(r.runePortalPairs[d], t.portalCount(), "portal pairs still follow difficulty");
+                check(t.par >= minLen && t.par <= maxLen, "par follows configured size: " + t.par);
+                solve(t, r);
+                check(t.quality(r) == r.caps[d], "clean run reaches difficulty cap");
+            }
+        }
+    }
+
+    @Test
     void runePortalTeleportsBothWaysAndCountsTwoSteps() {
         Rules r = new Rules();
         int[] g = {2, 1, 1, 1, 1, 1, 1, 1, 3}; // 3×3，0=起点，8=终点

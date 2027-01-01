@@ -90,8 +90,8 @@ public final class Trial {
      */
     private void carve(Rules rules){
         int diff=Math.clamp(difficulty,0,2);
-        int n=9+2*diff;
-        int eyes=3+diff;
+        int n=Math.clamp(rules.runeMazeBase+rules.runeMazeStep*diff,5,19);
+        int eyes=Math.clamp(rules.runeEyesBase+rules.runeEyesStep*diff,1,9);
         float braid=Math.max(0f,Math.min(1f,rules.runeBraidBase+rules.runeBraidStep*diff));
         int minLen=Math.round(rules.runePathMin*n), maxLen=Math.round(rules.runePathMax*n);
         int pairs=at(rules.runePortalPairs,diff,0);

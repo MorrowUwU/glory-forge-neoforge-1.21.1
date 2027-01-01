@@ -470,7 +470,7 @@ public final class CraftScreen extends Screen {
             }
             case "polish" -> { /* 新版打磨编辑页见 polishEditor(g) */ }
         }
-        button(g,9,133,138,new String[]{"普通","困难","极限"}[difficulty]+" · 上限 "+r.caps[difficulty],()->difficulty=(difficulty+1)%3);
+        button(g,9,133,138,difficultyLabel(),()->difficulty=(difficulty+1)%3);
         button(g,151,133,140,"开始挑战",()->begin(0));
         button(g,9,154,282,"保底跳过 · 固定 "+r.guarantee,()->begin(1));
         button(g,9,175,138,name(r.expert)+" ×1 · "+r.expertQuality,()->begin(2));button(g,151,175,140,name(r.master)+" ×1 · "+r.masterQuality,()->begin(3));
@@ -1059,6 +1059,12 @@ public final class CraftScreen extends Screen {
 
     // ------------------------------------------------------------------ 铭文：16×16 自定义纹饰 + 部件表面拖动定位
 
+    /** 难度按钮文字：普通/困难/极限 + 当前难度棋盘边长 + 品质上限。 */
+    private String difficultyLabel(){
+        int d=Math.max(0,Math.min(2,difficulty));
+        int n=Math.clamp(r.runeMazeBase+r.runeMazeStep*d,5,19);
+        return new String[]{"普通","困难","极限"}[d]+" "+n+"×"+n+" · 上限 "+r.caps[d];
+    }
     private void runeEditor(GuiGraphics g){
         if(!previewLoaded){preview=ClientWorkbenchUI.craftPartPreview(v.part());previewLoaded=true;}
         // 左：16×16 绘制画布
@@ -1142,7 +1148,7 @@ public final class CraftScreen extends Screen {
         button(g,428,sizeY-3,22,"+",()->adjustRuneSize(0.1f));
 
         // 底部：难度与挑战方式
-        button(g,9,252,146,new String[]{"普通","困难","极限"}[difficulty]+" · 上限 "+r.caps[difficulty],()->difficulty=(difficulty+1)%3);
+        button(g,9,252,146,difficultyLabel(),()->difficulty=(difficulty+1)%3);
         button(g,161,252,146,"开始挑战",()->begin(0));
         button(g,313,252,138,"保底跳过 · 固定 "+r.guarantee,()->begin(1));
         button(g,9,274,146,name(r.expert)+" ×1 · "+r.expertQuality,()->begin(2));
