@@ -1,0 +1,35 @@
+{
+  "displayName": "Uchigatana",
+  "slots": [
+    "blade",
+    "guard",
+    "grip",
+    "pommel",
+    "sheath"
+  ],
+  "attributeBonuses": {
+    "attack": 3.0,
+    "attackSpeed": -1.0
+  },
+  "abilities": [
+    "sword_dig",
+    "sword_sweep"
+  ],
+  "tool": {
+    "miningSpeed": 1.5,
+    "damagePerBlock": 2,
+    "level": "stone"
+  },
+  "canFellTree": false,
+  "durabilityMultiplier": 1.0,
+  "mechanics": {
+    "behavior": "sword",
+    "mineTag": "",
+    "chainMine": false,
+    "useAnim": "none"
+  },
+  "coreSlots": [
+    "blade",
+    "sheath"
+  ]
+}

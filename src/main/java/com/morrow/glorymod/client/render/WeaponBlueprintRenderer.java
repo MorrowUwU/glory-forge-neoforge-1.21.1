@@ -202,11 +202,13 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
         float targetSize = isGui ? 0.92f : 1.05f;
         float uniformScale = Math.max(0.02f, Math.min(8f, targetSize / baseMaxSpan));
 
+        // docs/67 修订：先缩放再平移中心（S * T(-C) * anchorInv）。若写成 T(-C)*S*anchorInv，中心会被缩放成 (S-1)C，
+        // 长武器/非居中锚点会出现明显偏移（实际武器与蓝图人形参考位置不一致）。
         Matrix4f root = new Matrix4f();
+        root.scale(uniformScale);
         if (isGui) {
             root.translate(-(minX + maxX) * 0.5f, -(minY + maxY) * 0.5f, -(minZ + maxZ) * 0.5f);
         }
-        root.scale(uniformScale);
         root.mul(anchorInv);
 
         if (isGui) {
@@ -342,10 +344,10 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
         float span = Math.max(0.001f, Math.max(maxX - minX, Math.max(maxY - minY, maxZ - minZ)));
         float uniformScale = Math.max(0.02f, Math.min(8f, 1.05f / span));
         // 以包围盒中心为锚点，让挂点变换围绕武器中部摆动（更符合腰间/背后佩戴的直觉）
-        Matrix4f root = new Matrix4f();
-        root.translate(-(minX + maxX) * 0.5f, -(minY + maxY) * 0.5f, -(minZ + maxZ) * 0.5f);
-        root.scale(uniformScale);
-        root.mul(anchorInv);
+        // docs/67 修订：S * T(-C) * anchorInv 才真正把包围盒中心放到挂点；此前 T(-C)*S*anchorInv 会偏移 (S-1)C
+        Matrix4f root = new Matrix4f().scale(uniformScale)
+                .translate(-(minX + maxX) * 0.5f, -(minY + maxY) * 0.5f, -(minZ + maxZ) * 0.5f)
+                .mul(anchorInv);
 
         Matrix4f pose = toMatrix(stowed.transform());
         pose.mul(new Matrix4f().rotate(new Quaternionf().rotationZ((float) Math.PI)));

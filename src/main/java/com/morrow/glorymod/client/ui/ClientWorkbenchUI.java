@@ -687,12 +687,15 @@ public final class ClientWorkbenchUI {
         // docs/60 M4：入鞘 3D 预览模式（按 stowed 姿态挂到抽象人体参考上）
         private boolean stowedPreview;
         private Button stowedPreviewCheck;
-        private PartSceneObject stowedGuideTorso, stowedGuideLegs;
+        private PartSceneObject stowedGuideTorso, stowedGuideLegs, stowedGuideHead, stowedGuideVisor, stowedGuideChestMark;
         // docs/67 修订：入鞘预览直接在人体参考上拖动微调整把武器的显示姿态（Gizmo 操纵挂点姿态，只平移旋转、不缩放）
         private final Transform stowedGizmoTransform = new Transform(new SceneObject());
         private String localStowedAnchor = "none";
         private TransformData localStowedTransform = TransformData.IDENTITY;
         private long lastStowedSentNanos;
+        private Matrix4f stowedPreviewMatrix;
+        private final Quaternionf stowedPreviewRotationQuat = new Quaternionf();
+        private float stowedPreviewScale = 1f;
         private static final java.util.List<String> STOWED_ANCHOR_OPTIONS = java.util.List.of("none",
                 com.morrow.glorymod.blueprint.BlueprintStowed.WAIST_LEFT,
                 com.morrow.glorymod.blueprint.BlueprintStowed.WAIST_RIGHT,
@@ -2522,6 +2525,11 @@ public final class ClientWorkbenchUI {
             }
 
             boolean gizmoDragging = editor.getTransformGizmo().isDragging();
+            if (stowedPreviewActive()) {
+                updateStowedPreviewMatrix(ws);
+            } else {
+                stowedPreviewMatrix = null;
+            }
             Blueprint bpForDiag = ws.blueprint().orElse(null);
             try {
                 lastProblems = PartProblemAnalyzer.analyze(ws.parts(), bpForDiag,
@@ -4608,7 +4616,9 @@ public final class ClientWorkbenchUI {
             if (handArmObj == null) {
                 return;
             }
-            boolean shouldShow = showArmPreview && !workbench.session().handAnchorPartId().isEmpty()
+            // docs/67：入鞘预览时自动隐藏皮肤手臂参考，避免与挂腰姿态重叠；退出预览后恢复原开关状态
+            boolean shouldShow = showArmPreview && !stowedPreviewActive()
+                    && !workbench.session().handAnchorPartId().isEmpty()
                     && objects.get(workbench.session().handAnchorPartId()) != null;
             boolean attached = handArmObj.getScene() != null;
             if (shouldShow && !attached) {
@@ -5168,20 +5178,131 @@ public final class ClientWorkbenchUI {
             return q.normalize();
         }
 
-        /** 入鞘预览平移：颈部基准点抬到地面以上 1.55 格，并叠加挂点偏移（腰/背，与 StowedWeaponRenderer 身体局部空间一致，翻转 Y 后）与挂点姿态平移。 */
+        /** 身体模型局部空间的腰/背挂点偏移（与 StowedWeaponRenderer 一致：+Y 向下、-Z 向前、+X 玩家左侧）。 */
+        private static float[] stowedAnchorOffset(String anchor) {
+            return switch (com.morrow.glorymod.blueprint.BlueprintStowed.normalizeAnchor(anchor)) {
+                case com.morrow.glorymod.blueprint.BlueprintStowed.WAIST_RIGHT -> new float[]{-0.30f, 0.62f, 0.04f};
+                case com.morrow.glorymod.blueprint.BlueprintStowed.BACK -> new float[]{0.0f, 0.42f, 0.22f};
+                default -> new float[]{0.30f, 0.62f, 0.04f};
+            };
+        }
+
+        /** 入鞘预览中「武器包围盒中心」的世界相对坐标（未加场景 anchor）：颈部基准 1.55 + 翻转 Y 后的（挂点偏移 + stowed 平移）。 */
         private static Vector3f stowedPreviewOffset(com.morrow.glorymod.blueprint.BlueprintStowed st) {
             if (st == null) {
                 return new Vector3f(0f, 1.55f, 0f);
             }
             TransformData s = st.transform();
-            float ax = 0f, ay = 0f, az = 0f;
-            switch (com.morrow.glorymod.blueprint.BlueprintStowed.normalizeAnchor(st.anchor())) {
-                case com.morrow.glorymod.blueprint.BlueprintStowed.WAIST_RIGHT -> { ax = -0.30f; ay = 0.62f; az = 0.04f; }
-                case com.morrow.glorymod.blueprint.BlueprintStowed.BACK -> { ax = 0.0f; ay = 0.42f; az = 0.22f; }
-                default -> { ax = 0.30f; ay = 0.62f; az = 0.04f; }
+            float[] ao = stowedAnchorOffset(st.anchor());
+            // 身体模型局部空间（+Y 向下、-Z 向前）经绕 X 翻转 Y（x,-y,-z）映射到预览世界
+            return new Vector3f(ao[0] + s.px(), 1.55f - ao[1] - s.py(), -ao[2] - s.pz());
+        }
+
+        private static String resolveStowedAnchorId(WorkbenchSession ws, List<PartState> parts) {
+            String declared = ws == null ? null : ws.handAnchorPartId();
+            if (declared != null && !declared.isEmpty()) {
+                for (PartState p : parts) {
+                    if (declared.equals(p.partId())) {
+                        return declared;
+                    }
+                }
             }
-            // 身体模型局部空间（+Y 向下、-Z 向前、+X 玩家左侧）经绕 X 翻转 Y 映射到预览世界
-            return new Vector3f(ax + s.px(), -ay - s.py() + 1.55f, -az + s.pz());
+            for (String slot : new String[]{"grip", "handle"}) {
+                for (PartState p : parts) {
+                    if (slot.equals(p.slot())) {
+                        return p.partId();
+                    }
+                }
+            }
+            return parts.isEmpty() ? null : parts.get(0).partId();
+        }
+
+        private static Matrix4f partMatrix(TransformData t) {
+            return new Matrix4f().translate(t.px(), t.py(), t.pz())
+                    .rotate(new Quaternionf(t.qx(), t.qy(), t.qz(), t.qw()).normalize())
+                    .scale(t.sx(), t.sy(), t.sz());
+        }
+
+        /**
+         * 计算入鞘预览的整组变换矩阵 G（蓝图武器空间 → 预览世界相对场景 anchor），
+         * 与 {@code WeaponBlueprintRenderer.renderStowed} 完全同构：刚体对齐锚点（忽略锚点缩放）→ 包围盒居中 → 1.05/跨度归一化
+         * → stowed 姿态 → 身体翻转与腰/背挂点偏移。避免预览只把蓝图原点放在挂点、武器整体偏移。
+         */
+        private void updateStowedPreviewMatrix(WorkbenchSession ws) {
+            stowedPreviewMatrix = null;
+            if (ws == null || ws.parts().isEmpty()) {
+                return;
+            }
+            List<PartState> parts = ws.parts();
+            String anchorId = resolveStowedAnchorId(ws, parts);
+            TransformData anchorTf = TransformData.IDENTITY;
+            for (PartState p : parts) {
+                if (p.partId().equals(anchorId)) {
+                    anchorTf = p.transform();
+                    break;
+                }
+            }
+            Matrix4f anchorInvRigid = new Matrix4f()
+                    .translate(anchorTf.px(), anchorTf.py(), anchorTf.pz())
+                    .rotate(new Quaternionf(anchorTf.qx(), anchorTf.qy(), anchorTf.qz(), anchorTf.qw()).normalize())
+                    .invert();
+            float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, minZ = Float.MAX_VALUE;
+            float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
+            boolean any = false;
+            Vector3f tmp = new Vector3f();
+            for (PartState p : parts) {
+                PartMeshData mesh = resolveMesh(ws, p.partId());
+                float[] b = mesh != null ? mesh.bounds() : null;
+                if (b == null || b.length < 6) {
+                    PartSceneObject o = objects.get(p.partId());
+                    if (o != null) {
+                        b = o.localBounds();
+                    }
+                }
+                if (b == null || b.length < 6) {
+                    continue;
+                }
+                Matrix4f local = new Matrix4f(anchorInvRigid).mul(partMatrix(p.transform()));
+                for (int i = 0; i < 8; i++) {
+                    tmp.set((i & 1) == 0 ? b[0] : b[3], (i & 2) == 0 ? b[1] : b[4], (i & 4) == 0 ? b[2] : b[5]);
+                    local.transformPosition(tmp);
+                    minX = Math.min(minX, tmp.x); maxX = Math.max(maxX, tmp.x);
+                    minY = Math.min(minY, tmp.y); maxY = Math.max(maxY, tmp.y);
+                    minZ = Math.min(minZ, tmp.z); maxZ = Math.max(maxZ, tmp.z);
+                }
+                any = true;
+            }
+            if (!any) {
+                return;
+            }
+            float cx = (minX + maxX) * 0.5f, cy = (minY + maxY) * 0.5f, cz = (minZ + maxZ) * 0.5f;
+            float span = Math.max(0.001f, Math.max(maxX - minX, Math.max(maxY - minY, maxZ - minZ)));
+            float uniform = Math.max(0.02f, Math.min(8f, 1.05f / span));
+            com.morrow.glorymod.blueprint.BlueprintStowed st = previewStowed();
+            TransformData s = st.transform();
+            float[] ao = stowedAnchorOffset(st.anchor());
+            Matrix4f stowedPose = new Matrix4f()
+                    .translate(s.px(), s.py(), s.pz())
+                    .rotate(new Quaternionf(s.qx(), s.qy(), s.qz(), s.qw()).normalize())
+                    .mul(new Matrix4f().rotate(new Quaternionf().rotationZ((float) Math.PI)));
+            Matrix4f g = new Matrix4f();
+            g.translate(0f, 1.55f, 0f);
+            g.rotate(new Quaternionf().rotationX((float) Math.PI));
+            g.translate(ao[0], ao[1], ao[2]);
+            g.mul(stowedPose);
+            g.scale(uniform);
+            g.translate(-cx, -cy, -cz);
+            g.mul(anchorInvRigid);
+            stowedPreviewMatrix = g;
+            // G = 均匀缩放 × 旋转 × 平移；getNormalizedRotation 不会去除缩放（带缩放会得到错误四元数导致部件各自绕轴转偏、看起来断开），
+            // 必须先按列长还原为纯旋转矩阵再取四元数。
+            float scl = (float) Math.sqrt(g.m00() * g.m00() + g.m10() * g.m10() + g.m20() * g.m20());
+            if (!(scl > 1e-5f) || !Float.isFinite(scl)) {
+                scl = 1f;
+            }
+            stowedPreviewScale = scl;
+            Matrix4f rotOnly = new Matrix4f(g).scale(1f / scl);
+            stowedPreviewRotationQuat.set(rotOnly.getUnnormalizedRotation(new Quaternionf()).normalize());
         }
 
         private void toggleStowedPreview(boolean on) {
@@ -5193,6 +5314,7 @@ public final class ClientWorkbenchUI {
             if (stowedPreviewCheck != null) {
                 updateCheckButton(stowedPreviewCheck, "预览入鞘状态（可拖动调整）", stowedPreview);
             }
+            syncHandArmVisibility();
             refreshStowedPreviewObjects();
             if (stowedPreview) {
                 syncStowedGizmoFromLocal();
@@ -5201,6 +5323,7 @@ public final class ClientWorkbenchUI {
                 setStatus("入鞘预览：半透明方块为人体参考；拖动 3D 操纵器可直接微调武器入鞘姿态（自动保存）", false);
             } else {
                 editor.setTransformGizmoTarget(null);
+                updateGizmoTarget();
                 setStatus("已退出入鞘预览", false);
             }
         }
@@ -5249,9 +5372,15 @@ public final class ClientWorkbenchUI {
             stowedGizmoTransform.localScale(new Vector3f(1f, 1f, 1f));
             Vector3f wPos = new Vector3f(stowedGizmoTransform.position());
             Quaternionf wRot = new Quaternionf(stowedGizmoTransform.rotation()).normalize();
-            float px = wPos.x - anchor.x;
-            float py = 1.55f - (wPos.y - anchor.y);
-            float pz = wPos.z - anchor.z;
+            String a0 = localStowedAnchor;
+            if (a0 == null || a0.isBlank() || "none".equals(a0)) {
+                a0 = com.morrow.glorymod.blueprint.BlueprintStowed.WAIST_LEFT;
+            }
+            float[] ao = stowedAnchorOffset(a0);
+            float rx = wPos.x - anchor.x, ry = wPos.y - anchor.y, rz = wPos.z - anchor.z;
+            float px = rx - ao[0];
+            float py = 1.55f - ao[1] - ry;
+            float pz = -ao[2] - rz;
             if (Math.abs(px) > 4f || Math.abs(py) > 4f || Math.abs(pz) > 4f) {
                 return;
             }
@@ -5302,6 +5431,11 @@ public final class ClientWorkbenchUI {
                 return;
             }
             WorkbenchSession ws = workbench.session();
+            if (stowedPreviewActive()) {
+                updateStowedPreviewMatrix(ws);
+            } else {
+                stowedPreviewMatrix = null;
+            }
             for (PartState p : ws.parts()) {
                 PartSceneObject o = objects.get(p.partId());
                 if (o != null) {
@@ -5320,42 +5454,59 @@ public final class ClientWorkbenchUI {
 
         private void ensureStowedBodyGuide() {
             try {
-                if (stowedGuideTorso == null) {
-                    stowedGuideTorso = createBodyGuide("__body_torso", 0.5f, 0.75f, 0.25f, 1.55f - 0.375f);
-                }
                 if (stowedGuideLegs == null) {
-                    stowedGuideLegs = createBodyGuide("__body_legs", 0.46f, 0.72f, 0.24f, 1.55f - 0.75f - 0.36f);
+                    stowedGuideLegs = createBodyGuide("__body_legs", 0.46f, 0.72f, 0.24f, 1.55f - 0.75f - 0.36f, 0f, 0x7090A4B8);
+                }
+                if (stowedGuideTorso == null) {
+                    stowedGuideTorso = createBodyGuide("__body_torso", 0.5f, 0.75f, 0.25f, 1.55f - 0.375f, 0f, 0x7090A4B8);
+                }
+                if (stowedGuideHead == null) {
+                    stowedGuideHead = createBodyGuide("__body_head", 0.46f, 0.46f, 0.46f, 1.55f + 0.23f, 0f, 0x7090A4B8);
+                }
+                // 正面标识：头部前侧亮色面罩 + 胸口前侧徽记（预览世界 +Z 为玩家正面；身体局部 -Z 向前经翻转 Y 得 +Z）
+                if (stowedGuideVisor == null) {
+                    stowedGuideVisor = createBodyGuide("__body_visor", 0.34f, 0.11f, 0.03f, 1.55f + 0.27f, 0.245f, 0xE8FFC857);
+                }
+                if (stowedGuideChestMark == null) {
+                    stowedGuideChestMark = createBodyGuide("__body_front_mark", 0.24f, 0.20f, 0.03f, 1.55f - 0.30f, 0.14f, 0xE8FFB300);
                 }
             } catch (Throwable failure) {
                 GloryForge.LOGGER.warn("[glory_forge] stowed body guide failed: {}", failure.toString());
-                stowedGuideTorso = null;
-                stowedGuideLegs = null;
+                removeStowedBodyGuide();
             }
         }
 
-        private PartSceneObject createBodyGuide(String id, float w, float h, float d, float centerY) {
+        private PartSceneObject createBodyGuide(String id, float w, float h, float d, float centerY, float zOffset, int argb) {
             PartMeshData mesh = PartMeshData.cube(w, h, d, "");
             // docs/67 修订：参考方块使用真实模板 id（此前传 null，在不可变模板表上 get(null) 抛 NPE 被 catch 吞掉，人形参考完全不显示）
             PartState fake = new PartState(id, "sheath", ResourceLocation.fromNamespaceAndPath(GloryForge.MODID, "standard_sheath"),
                     "", 100, List.of(), List.of(), TransformData.IDENTITY, false);
             PartSceneObject o = new PartSceneObject(fake, mesh);
-            o.setSolidPreview(true, 0x7090A4B8);
-            o.transform().position(new Vector3f(anchor.x, anchor.y + centerY, anchor.z));
+            o.setSolidPreview(true, argb);
+            o.transform().position(new Vector3f(anchor.x, anchor.y + centerY, anchor.z + zOffset));
             o.transform().rotation(new Quaternionf());
             o.transform().localScale(new Vector3f(1f, 1f, 1f));
             editor.addSceneObject(o);
             return o;
         }
 
+        private boolean isStowedGuide(PartSceneObject obj) {
+            return obj != null && (obj == stowedGuideTorso || obj == stowedGuideLegs || obj == stowedGuideHead
+                    || obj == stowedGuideVisor || obj == stowedGuideChestMark);
+        }
+
         private void removeStowedBodyGuide() {
-            if (stowedGuideTorso != null) {
-                try { editor.removeSceneObject(stowedGuideTorso); } catch (Throwable ignored) {}
-                stowedGuideTorso = null;
+            for (PartSceneObject o : new PartSceneObject[]{stowedGuideTorso, stowedGuideLegs, stowedGuideHead,
+                    stowedGuideVisor, stowedGuideChestMark}) {
+                if (o != null) {
+                    try { editor.removeSceneObject(o); } catch (Throwable ignored) {}
+                }
             }
-            if (stowedGuideLegs != null) {
-                try { editor.removeSceneObject(stowedGuideLegs); } catch (Throwable ignored) {}
-                stowedGuideLegs = null;
-            }
+            stowedGuideTorso = null;
+            stowedGuideLegs = null;
+            stowedGuideHead = null;
+            stowedGuideVisor = null;
+            stowedGuideChestMark = null;
         }
 
         private void frameStowedPreview() {
@@ -5370,8 +5521,10 @@ public final class ClientWorkbenchUI {
             float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
             boolean any = false;
             List<PartSceneObject> all = new ArrayList<>(objects.values());
-            if (stowedGuideTorso != null) all.add(stowedGuideTorso);
-            if (stowedGuideLegs != null) all.add(stowedGuideLegs);
+            for (PartSceneObject g : new PartSceneObject[]{stowedGuideTorso, stowedGuideLegs, stowedGuideHead,
+                    stowedGuideVisor, stowedGuideChestMark}) {
+                if (g != null) all.add(g);
+            }
             Vector3f tmp = new Vector3f();
             for (PartSceneObject obj : all) {
                 float[] b = obj.localBounds();
@@ -5399,16 +5552,21 @@ public final class ClientWorkbenchUI {
         }
 
         private void applyTransform(PartSceneObject obj, TransformData t) {
-            if (stowedPreviewActive() && obj != null && obj != stowedGuideTorso && obj != stowedGuideLegs) {
-                var st = previewStowed();
-                Quaternionf pose = stowedPreviewRotation(st);
-                Vector3f off = stowedPreviewOffset(st);
-                Vector3f pos = new Vector3f(t.px(), t.py(), t.pz()).rotate(pose).add(off);
-                Quaternionf rot = new Quaternionf(pose).mul(new Quaternionf(t.qx(), t.qy(), t.qz(), t.qw()).normalize());
-                obj.transform().position(new Vector3f(anchor.x + pos.x, anchor.y + pos.y, anchor.z + pos.z));
-                obj.transform().rotation(rot.normalize());
-                obj.transform().localScale(new Vector3f(t.sx(), t.sy(), t.sz()));
-                return;
+            if (stowedPreviewActive() && obj != null && !isStowedGuide(obj)) {
+                if (stowedPreviewMatrix == null && workbench != null) {
+                    updateStowedPreviewMatrix(workbench.session());
+                }
+                Matrix4f g = stowedPreviewMatrix;
+                if (g != null) {
+                    Vector3f pos = g.transformPosition(new Vector3f(t.px(), t.py(), t.pz()), new Vector3f());
+                    Quaternionf rot = new Quaternionf(stowedPreviewRotationQuat)
+                            .mul(new Quaternionf(t.qx(), t.qy(), t.qz(), t.qw()).normalize()).normalize();
+                    float scl = stowedPreviewScale;
+                    obj.transform().position(new Vector3f(anchor.x + pos.x, anchor.y + pos.y, anchor.z + pos.z));
+                    obj.transform().rotation(rot);
+                    obj.transform().localScale(new Vector3f(t.sx() * scl, t.sy() * scl, t.sz() * scl));
+                    return;
+                }
             }
             obj.transform().position(new Vector3f(anchor.x + t.px(), anchor.y + t.py(), anchor.z + t.pz()));
             obj.transform().rotation(new Quaternionf(t.qx(), t.qy(), t.qz(), t.qw()).normalize());

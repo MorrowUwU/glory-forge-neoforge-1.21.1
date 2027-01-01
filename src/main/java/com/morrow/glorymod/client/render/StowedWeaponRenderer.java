@@ -69,6 +69,8 @@ public final class StowedWeaponRenderer {
         ps.scale(scale, scale, scale);
         ps.mulPose(Axis.YP.rotationDegrees(180.0F - bodyYaw));
         ps.scale(-1.0F, -1.0F, 1.0F);
+        // 与 PlayerRenderer.scale 一致（玩家模型 0.9375 缩放），避免挂点整体偏移
+        ps.scale(0.9375F, 0.9375F, 0.9375F);
         ps.translate(0.0F, -1.501F, 0.0F);
         PlayerModel<?> model = event.getRenderer().getModel();
         model.body.translateAndRotate(ps);
