@@ -94,6 +94,9 @@ public final class PartProblemAnalyzer {
             for (int j = i + 1; j < parts.size(); j++) {
                 PartState a = parts.get(i);
                 PartState b = parts.get(j);
+                if (com.morrow.glorymod.material.SlotRoles.isSheath(a) || com.morrow.glorymod.material.SlotRoles.isSheath(b)) {
+                    continue;
+                }
                 if (OverlapValidator.overlapRatio(a, b) > overlapThreshold + 1e-9) {
                     add(mutable, a.partId(), OVERLAP);
                     add(mutable, b.partId(), OVERLAP);
@@ -138,7 +141,16 @@ public final class PartProblemAnalyzer {
             for (Set<String> c : comps) {
                 if (c != mainComp) {
                     for (String id : c) {
-                        add(mutable, id, DISCONNECTED);
+                        PartState pp = null;
+                        for (PartState cand : parts) {
+                            if (cand.partId().equals(id)) {
+                                pp = cand;
+                                break;
+                            }
+                        }
+                        if (!com.morrow.glorymod.material.SlotRoles.isSheath(pp)) {
+                            add(mutable, id, DISCONNECTED);
+                        }
                     }
                 }
             }
@@ -197,14 +209,24 @@ public final class PartProblemAnalyzer {
     private static List<Set<String>> componentsOfRequired(List<PartState> parts) {
         List<String> order = new ArrayList<>();
         Set<String> required = new HashSet<>();
+        Set<String> nodes = new HashSet<>();
+        List<String> sheathIds = new ArrayList<>();
         for (PartState p : parts) {
-            if (!p.allowFloating()) {
+            if (p.allowFloating()) {
+                continue;
+            }
+            nodes.add(p.partId());
+            if (com.morrow.glorymod.material.SlotRoles.isSheath(p)) {
+                sheathIds.add(p.partId());
+            } else {
                 required.add(p.partId());
                 order.add(p.partId());
             }
         }
+        // 刀鞘可作为连通桥梁但自身不属于必须连通部件（docs/60 M4）
+        order.addAll(sheathIds);
         Map<String, Set<String>> adj = new HashMap<>();
-        for (String id : required) {
+        for (String id : nodes) {
             adj.put(id, new HashSet<>());
         }
         for (PartState p : parts) {
@@ -212,7 +234,7 @@ public final class PartProblemAnalyzer {
                 continue;
             }
             for (PartLink l : p.links()) {
-                if (required.contains(l.toPart()) && !p.partId().equals(l.toPart())) {
+                if (nodes.contains(l.toPart()) && !p.partId().equals(l.toPart())) {
                     adj.get(p.partId()).add(l.toPart());
                     adj.get(l.toPart()).add(p.partId());
                 }

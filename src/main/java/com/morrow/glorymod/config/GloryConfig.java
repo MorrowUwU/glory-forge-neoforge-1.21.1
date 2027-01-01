@@ -32,6 +32,9 @@ public final class GloryConfig {
     public static final ModConfigSpec.IntValue POLISH_GOOD_THRESHOLD_MS;
     public static final ModConfigSpec.BooleanValue POLISH_GLOSS;
 
+    // [render]
+    public static final ModConfigSpec.BooleanValue SHEATH_ON_BODY;
+
     // [form]
     public static final ModConfigSpec.DoubleValue FORM_STATIC_INHERIT;
     public static final ModConfigSpec.DoubleValue FORM_MOVED_INHERIT;
@@ -43,6 +46,8 @@ public final class GloryConfig {
     public static final ModConfigSpec.DoubleValue FORM_NON_PRIMARY_BONUS_MAX;
     public static final ModConfigSpec.DoubleValue FORM_SPEED_PENALTY_REDUCTION_MIN;
     public static final ModConfigSpec.DoubleValue FORM_SPEED_PENALTY_REDUCTION_MAX;
+    public static final ModConfigSpec.DoubleValue FORM_DUAL_SPEED_BONUS;
+    public static final ModConfigSpec.DoubleValue FORM_DUAL_SECOND_STRIKE;
 
     // [replace]
     public static final ModConfigSpec.BooleanValue REPLACE_RESET_POLISH;
@@ -114,6 +119,10 @@ public final class GloryConfig {
         POLISH_GLOSS = B.comment("Draw a subtle fake-gloss highlight layer on polished parts (docs/54-A3, no shader/PBR needed)").define("gloss", true);
         B.pop();
 
+        B.push("render");
+        SHEATH_ON_BODY = B.comment("Show sheathed modular weapons on the player's waist/back when not held (docs/60 M4)").define("sheathOnBody", true);
+        B.pop();
+
         B.push("form");
         FORM_STATIC_INHERIT = B.comment("Inherited fraction of base stats for a part that stays still").defineInRange("staticInherit", 0.5, 0.0, 1.0);
         FORM_MOVED_INHERIT = B.comment("Inherited fraction of base stats for a part that moved").defineInRange("movedInherit", 1.0, 0.0, 1.0);
@@ -129,6 +138,10 @@ public final class GloryConfig {
                 .defineInRange("nonPrimarySpeedPenaltyReductionMin", 0.20, 0.0, 1.0);
         FORM_SPEED_PENALTY_REDUCTION_MAX = B.comment("Non-primary attack-speed weight penalty reduction at quality 1 (非主形态攻速惩罚降幅上限，默认 0.40)")
                 .defineInRange("nonPrimarySpeedPenaltyReductionMax", 0.40, 0.0, 1.0);
+        FORM_DUAL_SPEED_BONUS = B.comment("Dual-wield attack speed offset bonus while active (双持生效时攻速偏移加成，默认 0.20)")
+                .defineInRange("dualSpeedBonus", 0.20, -1.0, 4.0);
+        FORM_DUAL_SECOND_STRIKE = B.comment("Dual-wield follow-up strike damage ratio on main-hand hit (双持副手追击伤害比例，默认 0.35)")
+                .defineInRange("dualSecondStrike", 0.35, 0.0, 2.0);
         B.pop();
 
         B.push("replace");
@@ -244,7 +257,9 @@ public final class GloryConfig {
                 FORM_NON_PRIMARY_BONUS_MIN.get(),
                 FORM_NON_PRIMARY_BONUS_MAX.get(),
                 FORM_SPEED_PENALTY_REDUCTION_MIN.get(),
-                FORM_SPEED_PENALTY_REDUCTION_MAX.get());
+                FORM_SPEED_PENALTY_REDUCTION_MAX.get(),
+                FORM_DUAL_SPEED_BONUS.get(),
+                FORM_DUAL_SECOND_STRIKE.get());
     }
 
 }

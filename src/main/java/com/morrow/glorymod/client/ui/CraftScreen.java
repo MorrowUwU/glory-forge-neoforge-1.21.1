@@ -112,6 +112,10 @@ public final class CraftScreen extends Screen {
     private boolean previewLoaded = false;
     private final Quaternionf previewRot = new Quaternionf().rotationYXZ((float)Math.toRadians(-18.0),(float)Math.toRadians(35.0),0f);
     private int gridX, gridY, pvX, pvY, pvSize;
+    // ---- 改形（docs/60 M3）：shape = {宽X, 长Y, 厚Z, 锥度}；同拓扑缩放/锥度实时预览 ----
+    private final float[] shape = {1f, 1f, 1f, 0f};
+    private int shapeCacheKey = 0;
+    private ClientWorkbenchUI.CraftPartPreview shapeCache = null;
 
     private CraftScreen(View view){
         super(Component.literal("荣耀锻造"));
@@ -195,8 +199,9 @@ public final class CraftScreen extends Screen {
     private boolean runeEditorMode(){return v.kind().equals("rune") && t==null;}
     private boolean gemEditorMode(){return v.kind().equals("gem") && t==null;}
     private boolean polishEditorMode(){return v.kind().equals("polish") && t==null;}
+    private boolean shapeEditorMode(){return v.kind().equals("reshape") && t==null;}
     private boolean polishTrialMode(){return t!=null && t.kind.equals("polish");}
-    private boolean editorMode(){return runeEditorMode()||gemEditorMode()||polishEditorMode();}
+    private boolean editorMode(){return runeEditorMode()||gemEditorMode()||polishEditorMode()||shapeEditorMode();}
     private void begin(int mode){
         boolean rune=v.kind().equals("rune");
         boolean gem=v.kind().equals("gem");
@@ -377,13 +382,14 @@ public final class CraftScreen extends Screen {
         g.fill(x,y,x+bw,y+bh,PANEL);
         g.fill(x,y,x+bw,y+20,TITLE_BG);
         g.fill(x,y+20,x+bw,y+21,LINE);
-        String title=switch(v.kind()){case "forge"->"锤击成型";case "polish"->"打磨 · 去疵";case "rune"->"铭文 · 灵纹槽";case "gem"->"宝石 · 嵌灵位";case "replace"->"部件换材";default->"整件修复";};
+        String title=switch(v.kind()){case "forge"->"锤击成型";case "polish"->"打磨 · 去疵";case "rune"->"铭文 · 灵纹槽";case "gem"->"宝石 · 嵌灵位";case "replace"->"部件换材";case "reshape"->"改形 · 外形微调";default->"整件修复";};
         text(g,9,6,v.part().isEmpty()?title:title+"  /  "+v.part(),GOLD);button(g,bw-30,2,26,"×",this::onClose);
         if(t!=null){game(g);return;}
         if(hasShiftDown() && part!=null && !v.kind().equals("replace")){details(g,0);return;}
         if(runeEditorMode()){runeEditor(g);return;}
         if(gemEditorMode()){gemEditor(g);return;}
         if(polishEditorMode()){polishEditor(g);return;}
+        if(shapeEditorMode()){shapeEditor(g);return;}
         switch(v.kind()){
             case "repair" -> {details(g,1);button(g,40,193,220,"按清单修复（完整度按修复比例下降）",()->begin(0));return;}
             case "replace" -> {
@@ -608,6 +614,141 @@ public final class CraftScreen extends Screen {
         // 底部：宝石镶嵌没有迷宫/挑战小游戏——放好位置与形状后，点击即直接镶嵌（消耗 ×1）
         button(g,9,252,442,"镶嵌宝石（消耗 1 颗）",()->begin(0));
         center(g,276,"放好位置后点击确认，将消耗 1 颗宝石",DIM);
+    }
+
+    // ------------------------------------------------------------------ 改形：同拓扑缩放 + 锥度（docs/60 M3）
+
+    private boolean shapeChanged(){
+        return Math.abs(shape[0]-1f)>1e-4f||Math.abs(shape[1]-1f)>1e-4f||Math.abs(shape[2]-1f)>1e-4f||Math.abs(shape[3])>1e-4f;
+    }
+
+    private ClientWorkbenchUI.CraftPartPreview reshapedPreview(){
+        if(preview==null||preview.mesh()==null)return null;
+        int key=Float.floatToIntBits(shape[0]);
+        key=key*31+Float.floatToIntBits(shape[1]);
+        key=key*31+Float.floatToIntBits(shape[2]);
+        key=key*31+Float.floatToIntBits(shape[3]);
+        if(shapeCache!=null&&key==shapeCacheKey)return shapeCache;
+        PartMeshData nm=com.morrow.glorymod.geometry.MeshOps.reshape(preview.mesh(),shape[0],shape[1],shape[2],shape[3]).orElse(null);
+        shapeCacheKey=key;
+        shapeCache=nm==null?null:new ClientWorkbenchUI.CraftPartPreview(BakedPartMesh.bake(nm),nm,preview.looks());
+        return shapeCache;
+    }
+
+    private List<com.morrow.glorymod.part.MaterialFill> reshapedFills(PartMeshData newMesh){
+        if(part==null||preview==null||preview.mesh()==null||newMesh==null)return part==null?List.of():part.fills();
+        double oldVol=com.morrow.glorymod.geometry.MeshOps.volume(preview.mesh());
+        double newVol=com.morrow.glorymod.geometry.MeshOps.volume(newMesh);
+        double ratio=oldVol>1e-9?newVol/oldVol:1.0;
+        return com.morrow.glorymod.part.PartReshape.scaleFills(part.fills(),ratio);
+    }
+
+    private static float round2(float v){
+        return Math.round(v*100f)/100f;
+    }
+
+    private void shapeRow(GuiGraphics g,int idx,int ry,String label,float step,float min,float max,float neutral){
+        float v=shape[idx];
+        boolean diff=Math.abs(v-neutral)>1e-4f;
+        String vt=idx==3?((v>0?"+":"")+Math.round(v*100)+"%"):(Math.round(v*100)+"%");
+        text(g,12,ry,label+" "+vt,diff?GOLD:WHITE);
+        int by=ry+12;
+        button(g,12,by,26,"-",()->shape[idx]=round2(Math.max(min,shape[idx]-step)));
+        button(g,122,by,26,"+",()->shape[idx]=round2(Math.min(max,shape[idx]+step)));
+        g.fill(x+44,y+by+8,x+116,y+by+10,LINE);
+        float t=(v-min)/(max-min);
+        int px=x+44+(int)(t*68f);
+        g.fill(px-1,y+by+5,px+2,y+by+13,BTN_LIT);
+    }
+
+    private int shapeLine(GuiGraphics g,int rx,int ly,String txt,int color){
+        for(var line:font.split(Component.literal(txt),132)){g.drawString(font,line,x+rx,y+ly,color,false);ly+=10;}
+        return ly;
+    }
+
+    private int clientItemCount(Item item){
+        var mc=Minecraft.getInstance();
+        if(mc.player==null||item==null||item==Items.AIR)return 0;
+        int n=0;
+        for(var s:mc.player.getInventory().items)if(!s.isEmpty()&&s.is(item))n+=s.getCount();
+        for(var s:mc.player.getInventory().offhand)if(!s.isEmpty()&&s.is(item))n+=s.getCount();
+        return n;
+    }
+
+    private void shapeEditor(GuiGraphics g){
+        if(!previewLoaded){preview=ClientWorkbenchUI.craftPartPreview(v.part());previewLoaded=true;}
+        // 左栏：长(Y)/宽(X)/厚(Z)/锥度 各 +/- 调整
+        text(g,12,26,"外形微调 · 长/宽/厚 75%~125%",GOLD);
+        shapeRow(g,1,42,"长 (Y)",0.05f,0.75f,1.25f,1f);
+        shapeRow(g,0,82,"宽 (X)",0.05f,0.75f,1.25f,1f);
+        shapeRow(g,2,122,"厚 (Z)",0.05f,0.75f,1.25f,1f);
+        shapeRow(g,3,162,"锥度",0.10f,-0.50f,0.50f,0f);
+        button(g,12,206,136,"重置",()->{shape[0]=1f;shape[1]=1f;shape[2]=1f;shape[3]=0f;});
+        text(g,12,230,"放大按体积补料 · 缩小不退料",DIM);
+
+        // 中间：3D 预览（实时显示改形后的部件）
+        ClientWorkbenchUI.CraftPartPreview rp=reshapedPreview();
+        pvX=x+162;pvY=y+38;pvSize=150;
+        g.fill(pvX-1,pvY-1,pvX+pvSize+1,pvY+pvSize+1,LINE);
+        g.fill(pvX,pvY,pvX+pvSize,pvY+pvSize,0xFFD6CBB3);
+        renderPreview(g,rp!=null?rp:preview);
+        text(g,pvX-x,pvY-y+pvSize+5,preview==null?"三维预览不可用":"右键拖动旋转 · 滚轮缩放",DIM);
+        text(g,pvX-x,pvY-y+pvSize+16,"缩放 "+Math.round(previewZoom*100)+"%",WHITE);
+
+        // 右栏：体积/攻击距离/属性差/补料
+        int rx=322,ly=26;
+        if(preview==null||part==null||rp==null){
+            text(g,rx,ly,"参数超出可变形范围",DANGER);
+        }else{
+            double oldV=com.morrow.glorymod.geometry.MeshOps.volume(preview.mesh());
+            double newV=com.morrow.glorymod.geometry.MeshOps.volume(rp.mesh());
+            double ratio=oldV>1e-9?newV/oldV:1.0;
+            text(g,rx,ly,String.format(Locale.ROOT,"体积 ×%.2f",ratio),Math.abs(ratio-1.0)>1e-3?GOLD:WHITE);ly+=12;
+            double before=ClientWorkbenchUI.previewReachAfterMesh(v.part(),preview.mesh());
+            double after=ClientWorkbenchUI.previewReachAfterMesh(v.part(),rp.mesh());
+            if(!Double.isNaN(before)&&!Double.isNaN(after)){
+                double dv=after-before;
+                String dtxt=String.format(Locale.ROOT,"%.1f→%.1f",before,after)+(Math.abs(dv)>0.049?" ("+(dv>0?"+":"")+String.format(Locale.ROOT,"%.1f",dv)+")":"");
+                ly=shapeLine(g,rx,ly,"攻击距离 "+dtxt,Math.abs(dv)>0.049?(dv>0?OK:ACCENT):WHITE);
+            }
+            List<com.morrow.glorymod.part.MaterialFill> newFills=reshapedFills(rp.mesh());
+            List<AttrDiff> diffs=ClientWorkbenchUI.previewWeaponDiff(v.part(),p->p.withFills(newFills));
+            int shown=0;
+            for(AttrDiff d:diffs){
+                if("reach".equals(d.attribute())||shown>=4)continue;
+                ly=shapeLine(g,rx,ly,attrDiffText(d),GOLD);shown++;
+            }
+            if(!shapeChanged()){
+                ly=shapeLine(g,rx,ly,"调整左侧滑块查看变化",DIM);
+            }
+            ly+=2;
+            var needs=com.morrow.glorymod.part.PartReshape.extraNeeds(part.fills(),newFills);
+            if(needs.isEmpty()){
+                text(g,rx,ly,"补料：无",DIM);
+            }else{
+                text(g,rx,ly,"补料",GOLD);ly+=11;
+                int cnt=0;
+                for(var need:needs){
+                    if(cnt>=4){ly=shapeLine(g,rx,ly,"…等 "+needs.size()+" 项",DIM);break;}
+                    Item it=icon(need.item().toString()).getItem();
+                    String nm=it==Items.AIR?need.item().getPath():Component.translatable(it.getDescriptionId()).getString();
+                    int have=clientItemCount(it);
+                    ly=shapeLine(g,rx,ly,nm+" ×"+need.units()+(have<need.units()?"（持有 "+have+"）":""),have>=need.units()?WHITE:DANGER);
+                    cnt++;
+                }
+            }
+        }
+
+        // 底部：确认改形（直接结算，成功后退回精修页）
+        button(g,9,252,220,"确认改形",this::confirmReshape);
+        text(g,240,257,"铭文/宝石/打磨跟随",DIM);
+        center(g,276,"放大按体积补料 · 缩小不退料 · 锻造台/铁砧精修均可用",DIM);
+    }
+
+    private void confirmReshape(){
+        if(!shapeChanged()){ClientWorkbenchUI.hintStatus("! 请先调整长/宽/厚或锥度",true);return;}
+        CraftPacket.request(new Request("start","reshape",v.part(),"",0,0,0,0,0,0,0,"",-1,.5f,.5f,1f,"",0,0,0,
+                shape[0],shape[1],shape[2],shape[3]));
     }
 
     // ------------------------------------------------------------------ 打磨：光点瑕疵 + 工序工具（docs/54-A2-v3）
@@ -1180,8 +1321,12 @@ public final class CraftScreen extends Screen {
     }
 
     private void renderPreview(GuiGraphics g){
-        if(preview==null)return;
-        BakedPartMesh baked=preview.baked();PartMeshData mesh=preview.mesh();
+        renderPreview(g,preview);
+    }
+
+    private void renderPreview(GuiGraphics g,ClientWorkbenchUI.CraftPartPreview pv){
+        if(pv==null)return;
+        BakedPartMesh baked=pv.baked();PartMeshData mesh=pv.mesh();
         if(baked==null||mesh==null||baked.quads().isEmpty())return;
         float[] b=mesh.bounds();
         float cx=(b[0]+b[3])/2f,cy=(b[1]+b[4])/2f,cz=(b[2]+b[5])/2f;
@@ -1196,7 +1341,7 @@ public final class CraftScreen extends Screen {
         pose.mulPose(previewRot);
         pose.translate(-cx,-cy,-cz);
         MultiBufferSource.BufferSource buffers=Minecraft.getInstance().renderBuffers().bufferSource();
-        PartMeshRenderer.drawMesh(pose,buffers,baked,preview.looks(),0xF000F0,OverlayTexture.NO_OVERLAY,false);
+        PartMeshRenderer.drawMesh(pose,buffers,baked,pv.looks(),0xF000F0,OverlayTexture.NO_OVERLAY,false);
         // 先冲刷原有部件图层，再画附加图层：瑕疵/光泽/铭文/宝石始终在原层之上
         buffers.endBatch();
         // 瑕疵只在打磨页面显示（docs/54-A2-v3），武器本体/其他页面不渲染；抛光光泽层作用在已抛光部件

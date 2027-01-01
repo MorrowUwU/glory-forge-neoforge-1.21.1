@@ -17,6 +17,9 @@ public final class OverlapValidator {
             for (int j = i + 1; j < parts.size(); j++) {
                 PartState a = parts.get(i);
                 PartState b = parts.get(j);
+                if (com.morrow.glorymod.material.SlotRoles.isSheath(a) || com.morrow.glorymod.material.SlotRoles.isSheath(b)) {
+                    continue;
+                }
                 double ratio = overlapRatio(a, b);
                 if (ratio > threshold + 1e-9) {
                     return new String[]{a.partId(), b.partId()};

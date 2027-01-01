@@ -132,7 +132,8 @@ public final class PartMaterialResolver {
 
     private static PartLook resolveGroup(String group, List<MaterialFill> fills,
                                          Map<String, MaterialLookData> materials, PartMeshData mesh) {
-        String renderLayer = mesh.groups().getOrDefault(group, PartMeshData.MeshGroup.DEFAULT).renderLayer();
+        PartMeshData.MeshGroup mg = mesh.groups().getOrDefault(group, PartMeshData.MeshGroup.DEFAULT);
+        String renderLayer = mg.renderLayer();
         MaterialFill chosen = null;
         if (group != null && fills != null) {
             for (MaterialFill f : fills) {
@@ -146,6 +147,26 @@ public final class PartMaterialResolver {
                         chosen = f;
                     }
                 }
+            }
+        }
+        // docs/60 M6：材质组自带内嵌贴图（外观策略：自带贴图+材料色 / 仅自带贴图）
+        if (mg.hasEmbeddedTexture()) {
+            String b64 = mesh.textures().get(mg.texture());
+            ResourceLocation embedded = b64 == null ? null : ImportedTextures.resolveBase64(b64);
+            if (embedded != null) {
+                float[] argb = WHITE_ARGB.clone();
+                if (mg.tintFromMaterial() && chosen != null) {
+                    MaterialLookData m = materials.get(chosen.materialId().toString());
+                    if (m != null) {
+                        argb = toFloats(m.tint());
+                    } else {
+                        MaterialDef def = GloryData.material(chosen.materialId());
+                        if (def != null) {
+                            argb = toFloats(def.tint());
+                        }
+                    }
+                }
+                return new PartLook(embedded, argb, renderLayer);
             }
         }
         if (chosen != null) {

@@ -24,6 +24,7 @@ public final class Rules {
                 if(!(r.polishQualityMin>0)) r.polishQualityMin=d.polishQualityMin;
                 if(!(r.polishPowderMeanBonus>0)) r.polishPowderMeanBonus=d.polishPowderMeanBonus;
                 if(r.polishPowder==null||r.polishPowder.isBlank()) r.polishPowder=d.polishPowder;
+                if(!(r.sheathWeightFactor>=0.05f&&r.sheathWeightFactor<=2f)) r.sheathWeightFactor=d.sheathWeightFactor;
             }
             if(r!=null && r.caps.length==3 && r.caps[0]>0 && r.caps[0]<=r.caps[1] && r.caps[1]<1 && r.caps[2]==1 && r.runes.length>0 && r.runes.length<=16 && r.periodMs>500 && r.complexityPerHit>0 && r.partsPerHit>0 && r.maxBaseHits>=2 && r.complexityPeriodMs>=0 && r.complexityWindowFactor>=0 && r.overchargePerHit>=0 && r.maxExtraGroups>=1 && r.maxQuality>=1 && r.good>=r.perfect && r.perfect>0 && r.decayAt>0 && r.polishMs>0 && r.mazeMs>0 && r.retryCap>0 && r.polishSlots>0 && r.durabilityLock>=1 && r.switchCost>=0 && r.mazeFacesStep>0 && r.facesPerLevel>0 && r.minPeriodMs>0 && r.extraHits>0 && r.minimumIntegrity>=0 && r.minimumIntegrity<=1 && r.guarantee<r.floor && r.polishGain>=0 && r.polishImproveScale>=0 && r.polishMax>0 && r.polishCost!=null && r.polishChargePerDurability>=0 && r.polishChargePerHit>=0
                 && r.polishQualitySigma>0 && r.polishQualityMin>0 && r.polishQualityMin<=1 && r.polishQualityMean>=r.polishQualityMin && r.polishQualityMean<=1
@@ -68,6 +69,8 @@ public final class Rules {
     public int polishCostAmount=1;
     /** 打磨度积累（docs/54-A2-v3）：每损失 1 点耐久（按 当前最大耐久 归一）× 系数；每次近战命中 +系数；满 1.0 可提升打磨。 */
     public float polishChargePerDurability=1.0f, polishChargePerHit=0.025f;
+    /** 刀鞘/剑鞘部件重量倍率（docs/60 M4）：纯外观件按较轻重量计入总重，避免拖累攻速。 */
+    public float sheathWeightFactor=0.35f;
     public boolean trap=true, bonus=true, replaceGem=true, destroyOld=true;
     public float decayAt=.5f, minPower=.1f, integrityExponent=1;
     public int switchCost=5, durabilityLock=1;

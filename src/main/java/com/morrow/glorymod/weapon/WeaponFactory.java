@@ -43,11 +43,28 @@ public final class WeaponFactory {
                                    Optional<ResourceLocation> blueprintId, int revision,
                                    Optional<com.morrow.glorymod.blueprint.Blueprint> blueprint,
                                    String handAnchorPartId, TransformData handPoseOffset) {
+        return create(stats, parts, blueprintId, revision, blueprint, handAnchorPartId, handPoseOffset, null);
+    }
+
+    /**
+     * docs/60 M2（修订）：带组装阶段所选剑胚快照的成品生成。剑胚工艺系数作用于属性与形态基础，快照写入 WEAPON_BASE 组件。
+     */
+    public static ItemStack create(WeaponStats stats, List<PartState> parts,
+                                   Optional<ResourceLocation> blueprintId, int revision,
+                                   Optional<com.morrow.glorymod.blueprint.Blueprint> blueprint,
+                                   String handAnchorPartId, TransformData handPoseOffset,
+                                   com.morrow.glorymod.blueprint.BlueprintBase baseSnapshot) {
         ItemStack stack = new ItemStack(ModItems.MODULAR_WEAPON.get());
-        WeaponForms forms = buildForms(stats, parts, blueprint);
+        double efficiency = com.morrow.glorymod.blueprint.WeaponBaseRules.efficiencyOf(baseSnapshot);
+        WeaponForms forms = blueprint.isPresent()
+                ? buildBlueprintForms(stats, parts, blueprint.get(), efficiency)
+                : buildForms(stats, parts);
         // 攻击距离：按主形态实际模型长度（握持锚点中部 → 最远顶点），保留一位小数
         Map<String, TransformData> primaryTransforms = WeaponReach.primaryTransforms(forms, parts);
-        double reach = WeaponReach.computeForBlueprint(blueprint.orElse(null), parts, primaryTransforms, handAnchorPartId);
+        com.morrow.glorymod.blueprint.BlueprintFormRef firstRef = blueprint.isPresent()
+                && !blueprint.get().manifest().forms().isEmpty() ? blueprint.get().manifest().forms().get(0) : null;
+        double reach = WeaponReach.computeForBlueprint(blueprint.orElse(null), parts, primaryTransforms,
+                handAnchorPartId, firstRef == null ? null : firstRef.dual().orElse(null));
         WeaponStats finalStats = WeaponReach.withReach(stats, reach);
         stack.set(ModDataComponents.WEAPON_STATS.get(), finalStats);
         stack.set(ModDataComponents.ASSEMBLY_PROGRESS.get(),
@@ -57,6 +74,14 @@ public final class WeaponFactory {
                 handPoseOffset, GloryData::material);
         if (meshes != null) {
             stack.set(ModDataComponents.WEAPON_MESHES.get(), meshes);
+        }
+        // docs/60 M2：成品携带剑胚快照（精修/形态切换重算时带入工艺系数；无剑胚则无此组件）
+        if (baseSnapshot != null) {
+            stack.set(ModDataComponents.WEAPON_BASE.get(), baseSnapshot);
+        }
+        // docs/60 M4：入鞘展示（蓝图 manifest.stowed）带到成品组件，供第三人称腰间/背后挂鞘渲染
+        if (blueprint.isPresent() && blueprint.get().manifest().stowed().isPresent()) {
+            stack.set(ModDataComponents.WEAPON_STOWED.get(), blueprint.get().manifest().stowed().get());
         }
         // 蓝图自定义 2D 物品图标：带到成品组件，物品栏/背包用平面图标渲染以降低渲染压力
         if (blueprint.isPresent()) {
@@ -88,6 +113,13 @@ public final class WeaponFactory {
     /** 蓝图 manifest.forms 驱动的形态表：形态 0 用当前部件变换，其余形态优先读取 switchAnimation 末帧关键帧变换。 */
     public static WeaponForms buildBlueprintForms(WeaponStats stats, List<PartState> parts,
                                                   com.morrow.glorymod.blueprint.Blueprint bp) {
+        return buildBlueprintForms(stats, parts, bp, 1.0);
+    }
+
+    /** docs/60 M2：带剑胚工艺系数的形态表（逐部件基础属性同步带上系数）。 */
+    public static WeaponForms buildBlueprintForms(WeaponStats stats, List<PartState> parts,
+                                                  com.morrow.glorymod.blueprint.Blueprint bp,
+                                                  double materialEfficiency) {
         List<WeaponForm> forms = new ArrayList<>();
         Map<String, TransformData> current = new LinkedHashMap<>();
         for (PartState part : parts) {
@@ -95,10 +127,12 @@ public final class WeaponFactory {
         }
         List<com.morrow.glorymod.blueprint.BlueprintFormRef> refs = bp.manifest().forms();
         int primaryIdx = 0;
+        // 剑胚工艺系数：只乘材料派生项，形态继承的逐部件基础属性同样带上
+        double efficiency = materialEfficiency;
         // 旧蓝图/草稿 forms 为空时只保留主形态（不允许零成本获得全部武器形态）
         if (refs.isEmpty()) {
             Map<String, Map<String, Double>> partBase =
-                    AttributeResolver.resolvePartBase(parts, stats.weaponType(), stats.quality());
+                    AttributeResolver.resolvePartBase(parts, stats.weaponType(), stats.quality(), efficiency);
             return new WeaponForms(List.of(new WeaponForm(stats.weaponType(), SWITCH_ANIMATION_ID, Map.copyOf(current))),
                     0, Map.copyOf(partBase));
         }
@@ -112,10 +146,10 @@ public final class WeaponFactory {
                         .map(bp.animations()::get).orElse(null);
                 partTransforms.putAll(targetTransformsFromAnimation(anim, current, 35f * i));
             }
-            forms.add(new WeaponForm(ref.weaponType(), SWITCH_ANIMATION_ID, Map.copyOf(partTransforms)));
+            forms.add(new WeaponForm(ref.weaponType(), SWITCH_ANIMATION_ID, Map.copyOf(partTransforms), ref.dual()));
         }
         Map<String, Map<String, Double>> partBase =
-                AttributeResolver.resolvePartBase(parts, stats.weaponType(), stats.quality());
+                AttributeResolver.resolvePartBase(parts, stats.weaponType(), stats.quality(), efficiency);
         return new WeaponForms(List.copyOf(forms), primaryIdx, Map.copyOf(partBase));
     }
 

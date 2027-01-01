@@ -157,14 +157,17 @@ public final class FormService {
             primaryTypeId = forms.forms().get(0).weaponType();
         }
         boolean targetIsPrimary = com.morrow.glorymod.form.FormRules.isPrimaryIndex(targetIndex);
+        // docs/60 M2：形态切换的部件基础属性继承成品携带的剑胚工艺系数
+        double baseEfficiency = com.morrow.glorymod.blueprint.WeaponBaseRules.efficiencyOf(
+                stack.get(com.morrow.glorymod.registry.ModDataComponents.WEAPON_BASE.get()));
         Map<String, Map<String, Double>> primaryBase = com.morrow.glorymod.material.AttributeResolver.resolvePartBase(
-                currentParts, primaryTypeId, stats.quality());
+                currentParts, primaryTypeId, stats.quality(), baseEfficiency);
         Map<String, Map<String, Double>> rawBase = com.morrow.glorymod.material.AttributeResolver.resolvePartBaseRaw(
-                currentParts, primaryTypeId, stats.quality());
+                currentParts, primaryTypeId, stats.quality(), baseEfficiency);
         // 专精基准：同部件（仅目标类型槽位 + 主核心映射）按目标类型正常主形态结算；非主形态最终属性至少比它低 10%
         WeaponStats dedicatedReference = targetIsPrimary ? null
                 : FormBalance.dedicatedReference(currentParts, primaryTypeId, targetForm.weaponType(),
-                        stats.quality(), basisModel);
+                        stats.quality(), basisModel, baseEfficiency);
         FormSwitcher.Result switched = FormSwitcher.switchForm(
                 stats, primaryBase, rawBase, targetForm.weaponType(), targetIsPrimary,
                 stats.quality(), basisModel, FormRules.params(), dedicatedReference);
@@ -173,7 +176,8 @@ public final class FormService {
             return;
         }
         // 攻击距离：按目标形态（实际模型姿势）从握持锚点中部量到最远顶点，保留一位小数
-        double reach = com.morrow.glorymod.weapon.WeaponReach.computeForStack(stack, immutableTarget, targetTransforms);
+        double reach = com.morrow.glorymod.weapon.WeaponReach.computeForStack(stack, immutableTarget, targetTransforms,
+                targetForm.dual().orElse(null));
         WeaponStats nextStats = com.morrow.glorymod.weapon.WeaponReach.withReach(switched.stats(), reach);
 
         FormTimeline timeline = FormTimeline.demoSwitch();

@@ -14,7 +14,13 @@ public record CraftPacket(String json) implements CustomPacketPayload {
     public static final StreamCodec<RegistryFriendlyByteBuf,CraftPacket> CODEC=ByteBufCodecs.stringUtf8(24000).map(CraftPacket::new,CraftPacket::json).cast();
     public Type<CraftPacket> type(){return TYPE;}
     public record Request(String op,String kind,String part,String item,int mode,int difficulty,int point,int slot,int key,int ms,long seed,
-                          String art,int face,float u,float v,float size,String model,int extraGroups,int spot,int tool){
+                          String art,int face,float u,float v,float size,String model,int extraGroups,int spot,int tool,
+                          float sx,float sy,float sz,float taper){
+        /** 兼容旧 20 参调用（无改形参数）：缩放默认 1、锥度 0。 */
+        public Request(String op,String kind,String part,String item,int mode,int difficulty,int point,int slot,int key,int ms,long seed,
+                       String art,int face,float u,float v,float size,String model,int extraGroups,int spot,int tool){
+            this(op,kind,part,item,mode,difficulty,point,slot,key,ms,seed,art,face,u,v,size,model,extraGroups,spot,tool,1f,1f,1f,0f);
+        }
         /** 兼容旧调用（无宝石形状、无追加锤组数）：由服务端/类型默认样式决定、追加组数为 0。 */
         public Request(String op,String kind,String part,String item,int mode,int difficulty,int point,int slot,int key,int ms,long seed,
                        String art,int face,float u,float v,float size){

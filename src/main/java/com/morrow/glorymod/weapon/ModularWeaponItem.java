@@ -164,6 +164,10 @@ public class ModularWeaponItem extends Item implements GeoItem {
     public void postHurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker) {
         com.morrow.glorymod.polish.PolishCharge.onAttack(stack, attacker);
         VanillaWeaponBehavior.postHurtEnemy(stack, target, attacker);
+        // docs/60 M5：双持生效时主手命中后追加一次副手打击（同伤害源同攻击者、不触发击退/横扫、不连锁）
+        if (!broken(stack)) {
+            DualWield.onMainHandHit(stack, target, attacker);
+        }
     }
 
     @Override
@@ -196,6 +200,11 @@ public class ModularWeaponItem extends Item implements GeoItem {
     @Override
     public void inventoryTick(ItemStack stack, Level level, Entity entity, int slotId, boolean isSelected) {
         super.inventoryTick(stack, level, entity, slotId, isSelected);
+        // docs/60 M5：主手双持生效态（当前形态 dual + 副手为空）动态刷新攻速加成
+        if (!level.isClientSide && isSelected && entity instanceof Player dualPlayer
+                && dualPlayer.getMainHandItem() == stack) {
+            DualWield.refreshActiveState(dualPlayer, stack);
+        }
         // 兼容旧版成品武器：首次持有时补齐 TOOL / ATTRIBUTE_MODIFIERS / WEAPON_MINING 组件
         if (!level.isClientSide && (stack.get(DataComponents.TOOL) == null
                 || stack.get(ModDataComponents.WEAPON_MINING.get()) == null
@@ -245,8 +254,10 @@ public class ModularWeaponItem extends Item implements GeoItem {
         if (forms != null && forms.currentForm() != null) {
             var formType = forms.currentForm().weaponType();
             String typeKey = "weapon_type." + formType.getNamespace() + "." + formType.getPath();
+            boolean dual = forms.currentForm().dual().isPresent();
             tooltipComponents.add(Component.translatable("tooltip.glory_forge.current_form",
-                            Component.translatableWithFallback(typeKey, formType.getPath()))
+                            Component.translatableWithFallback(typeKey, formType.getPath())
+                                    .getString() + (dual ? " · 双持（副手空时生效）" : ""))
                     .withStyle(ChatFormatting.AQUA));
         }
         MiningProfile mp = stack.get(ModDataComponents.WEAPON_MINING.get());
@@ -274,6 +285,13 @@ public class ModularWeaponItem extends Item implements GeoItem {
                     ? progress.blueprintId().get().toString() : originName;
             tooltipComponents.add(Component.translatable("tooltip.glory_forge.blueprint_origin", origin)
                     .withStyle(ChatFormatting.DARK_GRAY));
+        }
+        // docs/60 M2：剑胚（工艺系数）
+        var base = stack.get(ModDataComponents.WEAPON_BASE.get());
+        if (base != null) {
+            double baseEff = com.morrow.glorymod.blueprint.WeaponBaseRules.efficiencyOf(base);
+            tooltipComponents.add(Component.literal("剑胚：" + (base.name() == null || base.name().isBlank() ? base.id() : base.name())
+                    + "（工艺 +" + Math.round((baseEff - 1.0) * 100) + "%）").withStyle(ChatFormatting.GOLD));
         }
         // 仅按已有数值显示档位，不写回属性，不引入额外随机判定。
         float quality = stats.quality();
@@ -325,7 +343,7 @@ public class ModularWeaponItem extends Item implements GeoItem {
             }
             if(goldExtra>0)tooltipComponents.add(Component.literal("金纹增幅：铭文额外 +"+goldExtra+" 级（可超过原版附魔上限）").withStyle(ChatFormatting.GOLD));
         }
-        com.morrow.glorymod.craft.Care.scaled(stack,stats).attributes().forEach((name, value) -> {
+        com.morrow.glorymod.craft.Care.scaled(stack, DualWield.effectiveStats(stack, stats)).attributes().forEach((name, value) -> {
             if ("attackSpeed".equals(name)) {
                 double finalSpeed = com.morrow.glorymod.material.StatFormulas.panelAttackSpeed(value, sp);
                 String sign = value >= 0 ? " + " : " − ";

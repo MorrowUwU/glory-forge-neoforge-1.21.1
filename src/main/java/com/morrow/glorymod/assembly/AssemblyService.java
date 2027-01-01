@@ -1,5 +1,6 @@
 package com.morrow.glorymod.assembly;
 
+import com.morrow.glorymod.blueprint.Blueprint;
 import com.morrow.glorymod.blueprint.BlueprintEdits;
 import com.morrow.glorymod.blueprint.BlueprintService;
 import com.morrow.glorymod.config.GloryConfig;
@@ -177,22 +178,33 @@ public final class AssemblyService {
             fail(player, be, "bench.glory_forge.need_plan", "");
             return;
         }
+        // docs/60 M2（修订二）：剑胚在组装阶段按会话选择；底料作为额外 fills 追加进结算部件，并照常计入材料消耗
+        Blueprint forgeBp = session.blueprint().orElse(null);
+        var baseDef = com.morrow.glorymod.blueprint.WeaponBaseRules.resolveSelected(session.baseId(), session.weaponType());
+        List<PartState> effectiveParts = baseDef == null ? session.parts()
+                : com.morrow.glorymod.blueprint.WeaponBaseRules.withBaseFills(session.parts(), baseDef, session.weaponType());
         AssemblyRules.Validation validation = AssemblyRules.validate(
-                session.parts(), mergedRequiredSlots(session),
+                effectiveParts, mergedRequiredSlots(session),
                 GloryConfig.ASSEMBLY_OVERLAP_THRESHOLD.get(), GloryConfig.FORM_FLOATING_TOLERANCE.get());
         if (!validation.ok()) {
             String key = "glory_forge.msg." + validation.errors().getFirst().name().toLowerCase(Locale.ROOT);
             fail(player, be, key, validationDetail(validation.errors()));
             return;
         }
-        List<String> matRuleErrors = PartMaterialRules.validatePartsForAssembly(session.parts(), GloryData::material);
+        List<String> matRuleErrors = PartMaterialRules.validatePartsForAssembly(effectiveParts, GloryData::material);
         if (!matRuleErrors.isEmpty()) {
             fail(player, be, "glory_forge.msg.fill_failed", matRuleErrors.getFirst());
             return;
         }
         Map<Item, Integer> needed = new LinkedHashMap<>();
-        var bill = MaterialCostCalculator.computeStrict(session.parts(), GloryData::material);
-        if (bill.isEmpty() || bill.get().isEmpty()) {
+        // 扣料按结算部件（会话自选 fills + 剑胚底料）计算：底料同样消耗材料
+        var bill = MaterialCostCalculator.computeStrict(effectiveParts, GloryData::material);
+        if (bill.isEmpty()) {
+            fail(player, be, "glory_forge.msg.invalid_material", "");
+            return;
+        }
+        if (bill.get().isEmpty() && effectiveParts.stream()
+                .anyMatch(p -> p.fills() == null || p.fills().isEmpty() || p.filledMb() <= 0)) {
             fail(player, be, "glory_forge.msg.invalid_material", "");
             return;
         }
@@ -222,29 +234,42 @@ public final class AssemblyService {
                 return;
             }
         }
+        // 剑胚物品占位（docs/60 M2 修订二）：选用剑胚时生存模式需持有 1 个同名剑胚物品，成功结算时消耗
+        ResourceLocation baseItemId = baseDef == null ? null : session.baseId().orElse(null);
+        if (baseDef != null && !player.isCreative()
+                && com.morrow.glorymod.item.WeaponBaseItem.count(player, baseItemId) < 1) {
+            fail(player, be, "glory_forge.msg.missing_base_item", baseDef.displayName());
+            return;
+        }
         if(quality<0){success.run();return;}
         // docs/54-E：复杂度 → 材料品级门槛；不足时品质上限打折并把各部件完整度上限按同一倍率下调（只降不升）
-        List<PartState> forgeParts = session.parts();
-        var gradeChecks = com.morrow.glorymod.material.MaterialGradeRules.evaluateAll(
-                session.blueprint().orElse(null), forgeParts);
+        List<PartState> forgeParts = effectiveParts;
+        var gradeChecks = com.morrow.glorymod.material.MaterialGradeRules.evaluateAll(forgeBp, forgeParts);
         float gradeFactor = com.morrow.glorymod.material.MaterialGradeRules.minFactor(gradeChecks);
         if (gradeFactor < 1f) {
             quality = Math.min(quality, gradeFactor);
             forgeParts = com.morrow.glorymod.material.MaterialGradeRules.applyIntegrity(forgeParts, gradeChecks);
         }
+        double baseEfficiency = com.morrow.glorymod.blueprint.WeaponBaseRules.efficiencyOf(baseDef);
         AttributeResolver.Result resolved = AttributeResolver.resolve(
-                forgeParts, session.weaponType(), quality);
+                forgeParts, session.weaponType(), quality, baseEfficiency);
         if (!resolved.ok()) {
             fail(player, be, "glory_forge.msg.invalid_material", "");
             return;
         }
+        com.morrow.glorymod.blueprint.BlueprintBase baseSnapshot = baseDef == null ? null
+                : com.morrow.glorymod.blueprint.WeaponBaseRules.snapshot(session.baseId().orElse(null), baseDef);
         ItemStack weapon = WeaponFactory.create(resolved.stats(), forgeParts, session.blueprintId(),
-                session.revision(), session.blueprint(), session.handAnchorPartId(), session.handPoseOffset());
+                session.revision(), session.blueprint(), session.handAnchorPartId(), session.handPoseOffset(),
+                baseSnapshot);
         if (weapon.isEmpty()) {
             fail(player, be, "bench.glory_forge.invalid", "");
             return;
         }
         needed.forEach((item, units) -> consumeItem(player, item, units));
+        if (baseDef != null) {
+            com.morrow.glorymod.item.WeaponBaseItem.consumeOne(player, baseItemId);
+        }
         be.setWorkpiece(weapon,player);
         player.getInventory().setChanged();
         player.inventoryMenu.sendAllDataToRemote();

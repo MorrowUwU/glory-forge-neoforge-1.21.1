@@ -87,7 +87,25 @@ public final class MeshJson {
                 }
                 String group = str(fo, "group", "body");
                 int uvFace = num(fo, "uvFace", faces.size());
-                faces.add(new PartMeshData.MeshFace(idx, group, Math.max(0, uvFace)));
+                List<float[]> cornerUvs = null;
+                JsonArray uvArr = arr(fo, "uv");
+                if (uvArr != null && uvArr.size() == idx.size()) {
+                    List<float[]> cu = new ArrayList<>(uvArr.size());
+                    boolean ok = true;
+                    for (JsonElement ue : uvArr) {
+                        float[] uv = floats(ue, 2);
+                        if (uv == null || !Float.isFinite(uv[0]) || !Float.isFinite(uv[1])
+                                || Math.abs(uv[0]) > 16f || Math.abs(uv[1]) > 16f) {
+                            ok = false;
+                            break;
+                        }
+                        cu.add(new float[]{PartMeshData.round4(uv[0]), PartMeshData.round4(uv[1])});
+                    }
+                    if (ok && cu.size() == idx.size()) {
+                        cornerUvs = cu;
+                    }
+                }
+                faces.add(new PartMeshData.MeshFace(idx, group, Math.max(0, uvFace), cornerUvs));
             }
 
             Map<String, PartMeshData.MeshGroup> groups = new LinkedHashMap<>();
@@ -103,9 +121,18 @@ public final class MeshJson {
                         }
                         JsonObject go = e.getValue().getAsJsonObject();
                         List<Float> tint = floatList(go.get("tint"), 4);
+                        String groupTex = str(go, "texture", "");
+                        if (groupTex.length() > 64) {
+                            groupTex = "";
+                        }
+                        boolean tintFromMaterial = !go.has("tintFromMaterial") || go.get("tintFromMaterial").isJsonPrimitive()
+                                && go.get("tintFromMaterial").getAsJsonPrimitive().isBoolean()
+                                ? (!go.has("tintFromMaterial") || go.get("tintFromMaterial").getAsBoolean())
+                                : true;
                         groups.put(e.getKey(), new PartMeshData.MeshGroup(
                                 tint == null ? List.of(1f, 1f, 1f, 1f) : tint,
-                                str(go, "renderLayer", "solid")));
+                                str(go, "renderLayer", "solid"),
+                                groupTex, tintFromMaterial));
                     }
                 }
             }
@@ -143,7 +170,37 @@ public final class MeshJson {
             if (!uvSets.containsKey(activeSet)) {
                 activeSet = uvSets.keySet().iterator().next();
             }
-            PartMeshData data = new PartMeshData(vertices, faces, groups, binding, uvSets, activeSet);
+            Map<String, String> textures = new LinkedHashMap<>();
+            JsonObject texObj = obj(root, "textures");
+            if (texObj != null) {
+                long totalBytes = 0;
+                for (Map.Entry<String, JsonElement> te : texObj.entrySet()) {
+                    String name = te.getKey();
+                    if (name == null || name.isBlank() || name.length() > 64 || !te.getValue().isJsonPrimitive()
+                            || !te.getValue().getAsJsonPrimitive().isString()) {
+                        return Optional.empty();
+                    }
+                    String b64 = te.getValue().getAsString();
+                    if (b64.length() > 100_000) {
+                        return Optional.empty();
+                    }
+                    byte[] raw;
+                    try {
+                        raw = java.util.Base64.getDecoder().decode(b64);
+                    } catch (IllegalArgumentException ex) {
+                        return Optional.empty();
+                    }
+                    if (raw.length == 0 || raw.length > PartMeshData.MAX_TEXTURE_BYTES || !isPng(raw)) {
+                        return Optional.empty();
+                    }
+                    totalBytes += raw.length;
+                    if (totalBytes > PartMeshData.MAX_TOTAL_TEXTURE_BYTES) {
+                        return Optional.empty();
+                    }
+                    textures.put(name, b64);
+                }
+            }
+            PartMeshData data = new PartMeshData(vertices, faces, groups, binding, uvSets, activeSet, textures);
             // 规范化：activeSet 的 UV 数量需覆盖所有 face.uvFace 引用（不足时按默认格补齐）
             data = normalizeActiveUv(data);
             if (!isValid(data)) {
@@ -194,6 +251,16 @@ public final class MeshJson {
             fo.add("vertices", idx);
             fo.addProperty("group", f.group());
             fo.addProperty("uvFace", f.uvFace());
+            if (f.cornerUvs() != null && f.cornerUvs().size() == f.indices().size()) {
+                JsonArray uvArr = new JsonArray();
+                for (float[] uv : f.cornerUvs()) {
+                    JsonArray pair = new JsonArray();
+                    pair.add(PartMeshData.round4(uv[0]));
+                    pair.add(PartMeshData.round4(uv[1]));
+                    uvArr.add(pair);
+                }
+                fo.add("uv", uvArr);
+            }
             faces.add(fo);
         }
         meshObj.add("faces", faces);
@@ -209,6 +276,10 @@ public final class MeshJson {
             }
             go.add("tint", tint);
             go.addProperty("renderLayer", e.getValue().renderLayer());
+            if (e.getValue().hasEmbeddedTexture()) {
+                go.addProperty("texture", e.getValue().texture());
+                go.addProperty("tintFromMaterial", e.getValue().tintFromMaterial());
+            }
             groupsObj.add(e.getKey(), go);
         }
         materials.add("groups", groupsObj);
@@ -237,6 +308,13 @@ public final class MeshJson {
         uvObj.add("sets", setsObj);
         uvObj.addProperty("activeSet", data.activeUvSet());
         root.add("uv", uvObj);
+        if (!data.textures().isEmpty()) {
+            JsonObject texObj = new JsonObject();
+            for (Map.Entry<String, String> te : data.textures().entrySet()) {
+                texObj.addProperty(te.getKey(), te.getValue());
+            }
+            root.add("textures", texObj);
+        }
         return root;
     }
 
@@ -265,8 +343,48 @@ public final class MeshJson {
             if (f.uvFace() < 0 || f.uvFace() >= data.activeUv().faces().size()) {
                 return false;
             }
+            if (f.cornerUvs() != null) {
+                if (f.cornerUvs().size() != f.indices().size()) {
+                    return false;
+                }
+                for (float[] uv : f.cornerUvs()) {
+                    if (uv == null || uv.length < 2 || !Float.isFinite(uv[0]) || !Float.isFinite(uv[1])
+                            || Math.abs(uv[0]) > 16f || Math.abs(uv[1]) > 16f) {
+                        return false;
+                    }
+                }
+            }
+        }
+        // 内嵌贴图：必须为合法 PNG、单张 ≤64KB、总量 ≤512KB，且被引用的组贴图名存在
+        long totalBytes = 0;
+        for (Map.Entry<String, String> te : data.textures().entrySet()) {
+            byte[] raw;
+            try {
+                raw = java.util.Base64.getDecoder().decode(te.getValue());
+            } catch (IllegalArgumentException ex) {
+                return false;
+            }
+            if (raw.length == 0 || raw.length > PartMeshData.MAX_TEXTURE_BYTES || !isPng(raw)) {
+                return false;
+            }
+            totalBytes += raw.length;
+            if (totalBytes > PartMeshData.MAX_TOTAL_TEXTURE_BYTES) {
+                return false;
+            }
+        }
+        for (PartMeshData.MeshGroup g : data.groups().values()) {
+            if (g.hasEmbeddedTexture() && !data.textures().containsKey(g.texture())) {
+                return false;
+            }
         }
         return true;
+    }
+
+    /** PNG 魔数校验（89 50 4E 47 0D 0A 1A 0A）。 */
+    public static boolean isPng(byte[] raw) {
+        return raw != null && raw.length >= 8 && raw[0] == (byte) 0x89 && raw[1] == 0x50
+                && raw[2] == 0x4E && raw[3] == 0x47 && raw[4] == 0x0D && raw[5] == 0x0A
+                && raw[6] == 0x1A && raw[7] == 0x0A;
     }
 
     /** 保证 activeSet.faces 下标与 face.uvFace 对齐（每个面一个独立 UV 槽，方便逐面 UV 编辑）。 */
@@ -280,11 +398,11 @@ public final class MeshJson {
             PartMeshData.UvFace uv = (f.uvFace() >= 0 && f.uvFace() < src.size())
                     ? src.get(f.uvFace()) : PartMeshData.UvFace.DEFAULT_TILE;
             out.add(uv);
-            newFaces.add(new PartMeshData.MeshFace(f.indices(), f.group(), i));
+            newFaces.add(new PartMeshData.MeshFace(f.indices(), f.group(), i, f.cornerUvs()));
         }
         Map<String, PartMeshData.UvSet> sets = new LinkedHashMap<>(data.uvSets());
         sets.put(data.activeUvSet(), new PartMeshData.UvSet(active.atlas(), out));
-        return new PartMeshData(data.vertices(), newFaces, data.groups(), data.binding(), sets, data.activeUvSet());
+        return new PartMeshData(data.vertices(), newFaces, data.groups(), data.binding(), sets, data.activeUvSet(), data.textures());
     }
 
     private static PartMeshData.UvFace readUvFace(JsonElement el) {

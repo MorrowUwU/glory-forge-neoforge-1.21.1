@@ -77,7 +77,23 @@ public final class AttributeResolver {
     }
 
     public static Result resolve(List<PartState> parts, ResourceLocation weaponTypeId, float quality) {
-        return compute(parts, weaponTypeId, quality, null, false);
+        return resolve(parts, weaponTypeId, quality, 1.0);
+    }
+
+    /**
+     * docs/60 M2：带剑胚「工艺系数」的属性结算。{@code materialEfficiency} 只乘材料派生项（含其品质/打磨倍率），
+     * 不乘槽位固定攻速、部件模板加成、宝石、武器类型加成与重量；1.0 = 无剑胚。
+     */
+    public static Result resolve(List<PartState> parts, ResourceLocation weaponTypeId, float quality,
+                                 double materialEfficiency) {
+        return compute(parts, weaponTypeId, quality, null, false, sanitizeEfficiency(materialEfficiency));
+    }
+
+    private static double sanitizeEfficiency(double raw) {
+        if (!Double.isFinite(raw)) {
+            return 1.0;
+        }
+        return Math.max(1.0, Math.min(1.15, raw));
     }
 
     /**
@@ -86,7 +102,13 @@ public final class AttributeResolver {
      * 最差：低品质 0.6、差打磨 0.4；完美：满品质 1.0、优打磨 1.0。
      */
     public static RangePreview previewRange(List<PartState> parts, ResourceLocation weaponTypeId, ResourceLocation refMatId) {
-        return previewRangeWithFallback(parts, weaponTypeId, null, refMatId);
+        return previewRange(parts, weaponTypeId, refMatId, 1.0);
+    }
+
+    /** docs/60 M2：带剑胚工艺系数的预览区间。 */
+    public static RangePreview previewRange(List<PartState> parts, ResourceLocation weaponTypeId, ResourceLocation refMatId,
+                                            double materialEfficiency) {
+        return previewRangeWithFallback(parts, weaponTypeId, null, refMatId, materialEfficiency);
     }
 
     /**
@@ -95,12 +117,18 @@ public final class AttributeResolver {
      */
     public static RangePreview previewRange(List<PartState> parts, ResourceLocation weaponTypeId,
                                             Map<String, ResourceLocation> partMaterials) {
-        return previewRangeWithFallback(parts, weaponTypeId, partMaterials, null);
+        return previewRange(parts, weaponTypeId, partMaterials, 1.0);
+    }
+
+    /** docs/60 M2：带剑胚工艺系数的预览区间（按部件指定预览材料）。 */
+    public static RangePreview previewRange(List<PartState> parts, ResourceLocation weaponTypeId,
+                                            Map<String, ResourceLocation> partMaterials, double materialEfficiency) {
+        return previewRangeWithFallback(parts, weaponTypeId, partMaterials, null, materialEfficiency);
     }
 
     private static RangePreview previewRangeWithFallback(List<PartState> parts, ResourceLocation weaponTypeId,
                                                          Map<String, ResourceLocation> partMaterials,
-                                                         ResourceLocation fallbackMatId) {
+                                                         ResourceLocation fallbackMatId, double materialEfficiency) {
         List<PartState> effective = new ArrayList<>();
         if (parts != null) {
             for (PartState p : parts) {
@@ -116,28 +144,31 @@ public final class AttributeResolver {
                 }
             }
         }
+        double eff = sanitizeEfficiency(materialEfficiency);
         // 蓝图预览不含打磨加成（打磨为玩家后续选择的方向加成）：最差=低品质0.6，完美=满品质1.0
-        Result w = compute(effective, weaponTypeId, 0.6f, 1.0f, false);
-        Result b = compute(effective, weaponTypeId, 1.0f, 1.0f, true);
+        Result w = compute(effective, weaponTypeId, 0.6f, 1.0f, false, eff);
+        Result b = compute(effective, weaponTypeId, 1.0f, 1.0f, true, eff);
         return new RangePreview(w.stats(), b.stats());
     }
 
     private static Result compute(List<PartState> parts, ResourceLocation weaponTypeId, float quality,
-                                  Float polishOverride, boolean skipAttackTypeBonusOverride) {
+                                  Float polishOverride, boolean skipAttackTypeBonusOverride,
+                                  double materialEfficiency) {
         WeaponTypeDef type = GloryData.weaponType(weaponTypeId);
         if (type == null) {
             return new Result(false, new WeaponStats(Map.of(), List.of(), weaponTypeId, quality), List.of("unknown_weapon_type"));
         }
+        double eff = sanitizeEfficiency(materialEfficiency);
         if (usesBasis(parts)) {
-            return computeBasis(parts, weaponTypeId, type, quality, polishOverride);
+            return computeBasis(parts, weaponTypeId, type, quality, polishOverride, eff);
         }
-        return computeLegacy(parts, weaponTypeId, type, quality, polishOverride, skipAttackTypeBonusOverride);
+        return computeLegacy(parts, weaponTypeId, type, quality, polishOverride, skipAttackTypeBonusOverride, eff);
     }
 
     // ------------------------------------------------------------------ 标准正态体积体系（新）
 
     private static Result computeBasis(List<PartState> parts, ResourceLocation weaponTypeId, WeaponTypeDef type,
-                                       float quality, Float polishOverride) {
+                                       float quality, Float polishOverride, double materialEfficiency) {
         StatFormulas.Params sp = StatFormulas.params();
         int extraRuneLevels = RuneTuning.extraRuneLevels(parts);
         // 材料体积曲线按“整把武器 × 同一种材料”的累计体积只算一次：各部件按体积占比 × 槽位方向系数分摊
@@ -156,6 +187,7 @@ public final class AttributeResolver {
             }
             double integrity = part.integrityPower();
             SlotRoles.Role role = slotRoles.getOrDefault(part.partId(), SlotRoles.AUX);
+            boolean sheath = SlotRoles.isSheath(part);
             PartTemplateDef tpl = part.templateId() != null ? GloryData.partTemplate(part.templateId()) : null;
             double weightMult = tpl != null ? tpl.weightMultiplier() : 1.0;
 
@@ -190,9 +222,12 @@ public final class AttributeResolver {
                         if (attr == null || e.getValue() == null || "weight".equals(attr)) {
                             continue;
                         }
+                        if (sheath) {
+                            continue;
+                        }
                         double pm = polishOverride != null ? polishOverride : part.power(attr);
                         materialTotals.merge(attr, e.getValue() * baseFactor * pm * role.multiplier(attr)
-                                * bonusMult.getOrDefault(attr, 1.0), Double::sum);
+                                * bonusMult.getOrDefault(attr, 1.0) * materialEfficiency, Double::sum);
                     }
                     if (mat.density() > 0.0) {
                         partWeight += StatFormulas.weightFor(mat.density(), vol, sp.weightScale());
@@ -210,10 +245,14 @@ public final class AttributeResolver {
                         if (e.getKey() == null || e.getValue() == null) {
                             continue;
                         }
+                        if (sheath) {
+                            continue;
+                        }
                         double pm = polishOverride != null ? polishOverride : part.power(e.getKey());
+                        double effMult = "weight".equals(e.getKey()) ? 1.0 : materialEfficiency;
                         materialTotals.merge(e.getKey(),
                                 e.getValue() * weight * pm * role.multiplier(e.getKey())
-                                        * bonusMult.getOrDefault(e.getKey(), 1.0),
+                                        * bonusMult.getOrDefault(e.getKey(), 1.0) * effMult,
                                 Double::sum);
                     }
                     if (mat.density() > 0.0) {
@@ -227,10 +266,11 @@ public final class AttributeResolver {
                 templateTotals.merge("attackSpeed", role.flatAttackSpeed(), Double::sum);
             }
             totalWeight += Math.max(0.0, partWeight) * Math.max(0.0, weightMult)
+                    * (sheath ? sheathWeightFactor() : 1.0)
                     * (1-RuneTuning.totalLightness(part.finish(), extraRuneLevels)) * part.weightPolishFactor();
 
-            // 部件模板数值增益：每部件一次，不随品质/打磨缩放
-            if (tpl != null) {
+            // 部件模板数值增益：每部件一次，不随品质/打磨缩放（鞘不参与属性统计）
+            if (tpl != null && !sheath) {
                 for (Map.Entry<String, Double> e : tpl.attributeBonuses().entrySet()) {
                     String attr = e.getKey();
                     Double val = e.getValue();
@@ -245,8 +285,8 @@ public final class AttributeResolver {
                     }
                 }
             }
-            // 宝石固定加成（与旧行为一致：随品质系数缩放）
-            for (GemInlay gem : part.gems()) {
+            // 宝石固定加成（与旧行为一致：随品质系数缩放）；鞘不参与属性统计
+            for (GemInlay gem : sheath ? java.util.List.<GemInlay>of() : part.gems()) {
                 for (Map.Entry<String, Double> ge : gem.attributes().entrySet()) {
                     if (ge.getKey() != null && ge.getValue() != null && Double.isFinite(ge.getValue())) {
                         if("weight".equals(ge.getKey()))totalWeight+=ge.getValue()*quality;
@@ -299,10 +339,23 @@ public final class AttributeResolver {
         return new Result(true, stats, List.of());
     }
 
+    /** 刀鞘/剑鞘部件重量倍率（Rules.sheathWeightFactor，缺省 0.35；docs/60 M4）。 */
+    private static double sheathWeightFactor() {
+        try {
+            float f = com.morrow.glorymod.craft.Rules.get().sheathWeightFactor;
+            if (Float.isFinite(f) && f >= 0.05f && f <= 2f) {
+                return f;
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0.35;
+    }
+
     // ------------------------------------------------------------------ 旧体积线性体系（兼容）
 
     private static Result computeLegacy(List<PartState> parts, ResourceLocation weaponTypeId, WeaponTypeDef type,
-                                        float quality, Float polishOverride, boolean skipAttackTypeBonus) {
+                                        float quality, Float polishOverride, boolean skipAttackTypeBonus,
+                                        double materialEfficiency) {
         Map<String, Double> totals = new LinkedHashMap<>();
         Set<String> errors = new LinkedHashSet<>();
 
@@ -337,7 +390,8 @@ public final class AttributeResolver {
             for (Map.Entry<String, Double> e : partValues.entrySet()) {
                 double mult = bonusMult.getOrDefault(e.getKey(), 1.0);
                 double pm = polishOverride != null ? polishOverride : part.power(e.getKey());
-                totals.merge(e.getKey(), e.getValue() * mult * pm, Double::sum);
+                double effMult = "weight".equals(e.getKey()) ? 1.0 : materialEfficiency;
+                totals.merge(e.getKey(), e.getValue() * mult * pm * effMult, Double::sum);
             }
             for (GemInlay gem : part.gems()) {
                 for (Map.Entry<String, Double> ge : gem.attributes().entrySet()) {
@@ -388,7 +442,13 @@ public final class AttributeResolver {
      */
     public static Map<String, Map<String, Double>> resolvePartBase(List<PartState> parts, ResourceLocation weaponTypeId,
                                                                     float quality) {
-        return resolvePartBaseInternal(parts, weaponTypeId, quality, true);
+        return resolvePartBase(parts, weaponTypeId, quality, 1.0);
+    }
+
+    /** docs/60 M2：带剑胚工艺系数的逐部件基础属性（工艺系数只乘材料派生项，不含宝石/模板/槽位固定攻速）。 */
+    public static Map<String, Map<String, Double>> resolvePartBase(List<PartState> parts, ResourceLocation weaponTypeId,
+                                                                    float quality, double materialEfficiency) {
+        return resolvePartBaseInternal(parts, weaponTypeId, quality, true, sanitizeEfficiency(materialEfficiency));
     }
 
     /**
@@ -398,18 +458,25 @@ public final class AttributeResolver {
      */
     public static Map<String, Map<String, Double>> resolvePartBaseRaw(List<PartState> parts, ResourceLocation weaponTypeId,
                                                                        float quality) {
-        return resolvePartBaseInternal(parts, weaponTypeId, quality, false);
+        return resolvePartBaseRaw(parts, weaponTypeId, quality, 1.0);
+    }
+
+    /** docs/60 M2：带剑胚工艺系数的原始基础属性。 */
+    public static Map<String, Map<String, Double>> resolvePartBaseRaw(List<PartState> parts, ResourceLocation weaponTypeId,
+                                                                       float quality, double materialEfficiency) {
+        return resolvePartBaseInternal(parts, weaponTypeId, quality, false, sanitizeEfficiency(materialEfficiency));
     }
 
     private static Map<String, Map<String, Double>> resolvePartBaseInternal(List<PartState> parts, ResourceLocation weaponTypeId,
                                                                             float quality,
-                                                                            boolean includeCoreSlotAndTemplateBonuses) {
+                                                                            boolean includeCoreSlotAndTemplateBonuses,
+                                                                            double materialEfficiency) {
         Map<String, Map<String, Double>> result = new LinkedHashMap<>();
         if (parts == null) {
             return result;
         }
         if (!usesBasis(parts)) {
-            return resolvePartBaseLegacy(parts, quality);
+            return resolvePartBaseLegacy(parts, quality, materialEfficiency);
         }
         StatFormulas.Params sp = StatFormulas.params();
         int extraRuneLevels = RuneTuning.extraRuneLevels(parts);
@@ -425,6 +492,7 @@ public final class AttributeResolver {
             double integrity = part.integrityPower();
             SlotRoles.Role role = includeCoreSlotAndTemplateBonuses
                     ? slotRoles.getOrDefault(part.partId(), SlotRoles.AUX) : SlotRoles.Role.NEUTRAL;
+            boolean sheath = SlotRoles.isSheath(part);
             PartTemplateDef tpl = part.templateId() != null ? GloryData.partTemplate(part.templateId()) : null;
             double weightMult = tpl != null ? tpl.weightMultiplier() : 1.0;
 
@@ -456,8 +524,11 @@ public final class AttributeResolver {
                         if (e.getKey() == null || e.getValue() == null || "weight".equals(e.getKey())) {
                             continue;
                         }
+                        if (sheath) {
+                            continue;
+                        }
                         contribution.merge(e.getKey(), e.getValue() * baseFactor * part.power(e.getKey()) * role.multiplier(e.getKey())
-                                * bonusMult.getOrDefault(e.getKey(), 1.0), Double::sum);
+                                * bonusMult.getOrDefault(e.getKey(), 1.0) * materialEfficiency, Double::sum);
                     }
                     if (mat.density() > 0.0) {
                         partWeight += StatFormulas.weightFor(mat.density(), vol, sp.weightScale());
@@ -475,8 +546,12 @@ public final class AttributeResolver {
                         if (e.getKey() == null || e.getValue() == null) {
                             continue;
                         }
+                        if (sheath) {
+                            continue;
+                        }
+                        double effMult = "weight".equals(e.getKey()) ? 1.0 : materialEfficiency;
                         double value = e.getValue() * weight * part.power(e.getKey()) * (double) quality
-                                * role.multiplier(e.getKey()) * bonusMult.getOrDefault(e.getKey(), 1.0);
+                                * role.multiplier(e.getKey()) * bonusMult.getOrDefault(e.getKey(), 1.0) * effMult;
                         contribution.merge(e.getKey(), value, Double::sum);
                     }
                     if (mat.density() > 0.0) {
@@ -485,11 +560,13 @@ public final class AttributeResolver {
                     }
                 }
             }
-            partWeight = Math.max(0.0, partWeight) * Math.max(0.0, weightMult) * (1-RuneTuning.totalLightness(part.finish(), extraRuneLevels)) * part.weightPolishFactor();
+            partWeight = Math.max(0.0, partWeight) * Math.max(0.0, weightMult)
+                    * (sheath ? sheathWeightFactor() : 1.0)
+                    * (1-RuneTuning.totalLightness(part.finish(), extraRuneLevels)) * part.weightPolishFactor();
             if (includeCoreSlotAndTemplateBonuses && role.flatAttackSpeed() != 0.0) {
                 contribution.merge("attackSpeed", role.flatAttackSpeed(), Double::sum);
             }
-            if (includeCoreSlotAndTemplateBonuses && tpl != null) {
+            if (includeCoreSlotAndTemplateBonuses && tpl != null && !sheath) {
                 for (Map.Entry<String, Double> e : tpl.attributeBonuses().entrySet()) {
                     if (e.getKey() == null || e.getValue() == null) {
                         continue;
@@ -505,7 +582,7 @@ public final class AttributeResolver {
             if (hasWeight) {
                 contribution.put("weight", partWeight);
             }
-            for (GemInlay gem : part.gems()) {
+            for (GemInlay gem : sheath ? java.util.List.<GemInlay>of() : part.gems()) {
                 for (Map.Entry<String, Double> ge : gem.attributes().entrySet()) {
                     if (ge.getKey() != null && ge.getValue() != null && Double.isFinite(ge.getValue())) {
                         double merged = contribution.getOrDefault(ge.getKey(), 0.0) + ge.getValue() * (double) quality;
@@ -520,7 +597,8 @@ public final class AttributeResolver {
         return result;
     }
 
-    private static Map<String, Map<String, Double>> resolvePartBaseLegacy(List<PartState> parts, float quality) {
+    private static Map<String, Map<String, Double>> resolvePartBaseLegacy(List<PartState> parts, float quality,
+                                                                         double materialEfficiency) {
         Map<String, Map<String, Double>> result = new LinkedHashMap<>();
         for (PartState part : parts) {
             if (part.fills().isEmpty() || part.filledMb() <= 0) {
@@ -550,7 +628,8 @@ public final class AttributeResolver {
             Map<String, Double> contribution = new LinkedHashMap<>();
             for (Map.Entry<String, Double> e : partValues.entrySet()) {
                 double mult = bonusMult.getOrDefault(e.getKey(), 1.0);
-                double value = e.getValue() * mult * part.power(e.getKey()) * (double) quality;
+                double effMult = "weight".equals(e.getKey()) ? 1.0 : materialEfficiency;
+                double value = e.getValue() * mult * part.power(e.getKey()) * (double) quality * effMult;
                 contribution.put(e.getKey(), Math.round(value * 1000.0) / 1000.0);
             }
             for (GemInlay gem : part.gems()) {
@@ -568,6 +647,16 @@ public final class AttributeResolver {
 
     /** 整把武器各材料累计体积（同材料跨部件合并）。 */
     private static Map<ResourceLocation, Long> weaponVolumeByMaterial(List<PartState> parts) {
+        // docs/60 M4：刀鞘/剑鞘不参与属性统计，其材料体积不计入整把武器的材料体积曲线（避免拖累主体材料份额）
+        List<PartState> statParts = new ArrayList<>();
+        if (parts != null) {
+            for (PartState p : parts) {
+                if (p != null && !SlotRoles.isSheath(p)) {
+                    statParts.add(p);
+                }
+            }
+        }
+        parts = statParts;
         Map<ResourceLocation, Long> totals = new LinkedHashMap<>();
         if (parts == null) {
             return totals;

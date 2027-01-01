@@ -1,0 +1,11 @@
+{
+  "displayName": "精胚",
+  "tier": 2,
+  "weaponType": "glory_forge:sword",
+  "efficiency": 1.08,
+  "extraBudgetMb": 300,
+  "baseFills": [
+    { "material": "glory_forge:iron", "volumeMb": 600 }
+  ],
+  "description": "自带 600mb 铁底料，工艺 +8%，可额外填充 300mb。"
+}

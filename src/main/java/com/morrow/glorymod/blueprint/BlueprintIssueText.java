@@ -37,6 +37,7 @@ public final class BlueprintIssueText {
             case INVALID_TRANSFORM -> "变换数据无效";
             case INVALID_LINK -> "端口连接无效";
             case INVALID_FORM -> "形态数据无效";
+            case INVALID_DUAL -> "双持分组无效";
         };
     }
 
@@ -90,6 +91,8 @@ public final class BlueprintIssueText {
         if (t != null) return t;
         t = match(msg, "first form weaponType '(.+)' must equal primaryWeaponType '(.+)'",
                 "第一个形态的武器类型「$1」必须与主武器类型「$2」一致");
+        if (t != null) return t;
+        t = match(msg, "form dual invalid: (.+)", "双持分组无效：$1");
         if (t != null) return t;
         t = match(msg, "duplicate port '(.+)'", "端口「$1」重复");
         if (t != null) return t;

@@ -21,10 +21,21 @@ public record BlueprintManifest(
         List<String> requiredSlots,
         List<String> parts,
         String iconPng,
-        List<PartTemplateRef> partTemplates
+        List<PartTemplateRef> partTemplates,
+        java.util.Optional<BlueprintStowed> stowed
 ) {
     public BlueprintManifest {
         partTemplates = partTemplates == null ? List.of() : List.copyOf(partTemplates);
+        stowed = stowed == null ? java.util.Optional.empty() : stowed;
+    }
+
+    /** 兼容旧 11 参构造（无入鞘展示 docs/60 M4）。 */
+    public BlueprintManifest(int formatVersion, ResourceLocation id, String name, String author,
+                             ResourceLocation primaryWeaponType, List<BlueprintFormRef> forms,
+                             Map<String, ResourceLocation> slotTemplates, List<String> requiredSlots,
+                             List<String> parts, String iconPng, List<PartTemplateRef> partTemplates) {
+        this(formatVersion, id, name, author, primaryWeaponType, forms, slotTemplates, requiredSlots,
+                parts, iconPng, partTemplates, java.util.Optional.empty());
     }
 
     /** 兼容旧 10 参构造（无自定义部件模板）。 */
@@ -33,7 +44,7 @@ public record BlueprintManifest(
                              Map<String, ResourceLocation> slotTemplates, List<String> requiredSlots,
                              List<String> parts, String iconPng) {
         this(formatVersion, id, name, author, primaryWeaponType, forms, slotTemplates, requiredSlots,
-                parts, iconPng, List.of());
+                parts, iconPng, List.of(), java.util.Optional.empty());
     }
 
     public static final Codec<BlueprintManifest> CODEC = RecordCodecBuilder.create(instance -> instance.group(
@@ -47,6 +58,7 @@ public record BlueprintManifest(
             Codec.STRING.listOf().optionalFieldOf("requiredSlots", List.of()).forGetter(BlueprintManifest::requiredSlots),
             Codec.STRING.listOf().optionalFieldOf("parts", List.of()).forGetter(BlueprintManifest::parts),
             Codec.STRING.optionalFieldOf("iconPng", "").forGetter(BlueprintManifest::iconPng),
-            PartTemplateRef.CODEC.listOf().optionalFieldOf("partTemplates", List.of()).forGetter(BlueprintManifest::partTemplates)
+            PartTemplateRef.CODEC.listOf().optionalFieldOf("partTemplates", List.of()).forGetter(BlueprintManifest::partTemplates),
+            BlueprintStowed.CODEC.optionalFieldOf("stowed").forGetter(BlueprintManifest::stowed)
     ).apply(instance, BlueprintManifest::new));
 }

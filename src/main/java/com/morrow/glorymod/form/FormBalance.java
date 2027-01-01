@@ -121,6 +121,13 @@ public final class FormBalance {
      */
     public static WeaponStats dedicatedReference(List<PartState> sourceParts, ResourceLocation sourceTypeId,
                                                  ResourceLocation targetTypeId, float quality, boolean basisModel) {
+        return dedicatedReference(sourceParts, sourceTypeId, targetTypeId, quality, basisModel, 1.0);
+    }
+
+    /** docs/60 M2：带剑胚工艺系数的专精基准（与当前形态同系数，保证 90% 上限比较公平）。 */
+    public static WeaponStats dedicatedReference(List<PartState> sourceParts, ResourceLocation sourceTypeId,
+                                                 ResourceLocation targetTypeId, float quality, boolean basisModel,
+                                                 double materialEfficiency) {
         WeaponTypeDef target = targetTypeId == null ? null : GloryData.weaponType(targetTypeId);
         if (target == null) {
             return null;
@@ -130,7 +137,7 @@ public final class FormBalance {
             return null;
         }
         Map<String, Map<String, Double>> base =
-                AttributeResolver.resolvePartBase(relevant, targetTypeId, quality);
+                AttributeResolver.resolvePartBase(relevant, targetTypeId, quality, materialEfficiency);
         if (base.isEmpty()) {
             return null;
         }

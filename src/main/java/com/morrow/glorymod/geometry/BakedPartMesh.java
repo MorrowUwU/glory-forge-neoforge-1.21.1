@@ -43,6 +43,8 @@ public record BakedPartMesh(List<BakedQuad> quads, String uvAtlas) {
             }
             PartMeshData.MeshGroup mg = mesh.groups().getOrDefault(face.group(), PartMeshData.MeshGroup.DEFAULT);
             float[] tint = {mg.tint().get(0), mg.tint().get(1), mg.tint().get(2), mg.tint().get(3)};
+            boolean cornerUv = face.hasCornerUvs();
+            List<float[]> rawCorners = face.cornerUvs();
             PartMeshData.UvFace uv = mesh.uvOf(face);
             float[] ru = rotatedU(uv);
             float[] rv = rotatedV(uv);
@@ -55,11 +57,14 @@ public record BakedPartMesh(List<BakedQuad> quads, String uvAtlas) {
                     ys[c] = v[1];
                     zs[c] = v[2];
                 }
-                out.add(new BakedQuad(xs, ys, zs, normal[0], normal[1], normal[2], ru, rv, face.group(), tint));
+                float[] us = cornerUv ? cornerU(rawCorners, 0, 0) : ru;
+                float[] vs = cornerUv ? cornerV(rawCorners, 0, 0) : rv;
+                out.add(new BakedQuad(xs, ys, zs, normal[0], normal[1], normal[2], us, vs, face.group(), tint));
             } else {
-                // 扇形三角剖分为退化 quad：(0, i, i+1, i+1)，UV 取旋转后 quad 的 (0,1,3) 三角
+                // 扇形三角剖分为退化 quad：(0, i, i+1, i+1)；逐角 UV 存在时按对应角取，否则取旋转后 quad 的 (0,1,3) 三角
                 for (int i = 1; i < idx.size() - 1; i++) {
                     int[] vi = {idx.get(0), idx.get(i), idx.get(i + 1), idx.get(i + 1)};
+                    int[] ci = {0, i, i + 1, i + 1};
                     int[] uvi = {0, 1, 3, 3};
                     float[] xs = new float[4], ys = new float[4], zs = new float[4];
                     float[] us = new float[4], vs = new float[4];
@@ -68,14 +73,36 @@ public record BakedPartMesh(List<BakedQuad> quads, String uvAtlas) {
                         xs[c] = v[0];
                         ys[c] = v[1];
                         zs[c] = v[2];
-                        us[c] = ru[uvi[c]];
-                        vs[c] = rv[uvi[c]];
+                        if (cornerUv) {
+                            float[] cu = rawCorners.get(ci[c]);
+                            us[c] = cu[0];
+                            vs[c] = cu[1];
+                        } else {
+                            us[c] = ru[uvi[c]];
+                            vs[c] = rv[uvi[c]];
+                        }
                     }
                     out.add(new BakedQuad(xs, ys, zs, normal[0], normal[1], normal[2], us, vs, face.group(), tint));
                 }
             }
         }
         return new BakedPartMesh(out, mesh.activeUv().atlas());
+    }
+
+    private static float[] cornerU(List<float[]> corners, int idx, int comp) {
+        float[] out = new float[corners.size()];
+        for (int c = 0; c < corners.size(); c++) {
+            out[c] = corners.get(c)[0];
+        }
+        return out;
+    }
+
+    private static float[] cornerV(List<float[]> corners, int idx, int comp) {
+        float[] out = new float[corners.size()];
+        for (int c = 0; c < corners.size(); c++) {
+            out[c] = corners.get(c)[1];
+        }
+        return out;
     }
 
     /** 面 uv 对应的旋转后 quad 四角 UV（u 数组，顺序：左下、右下、右上、左上）。 */

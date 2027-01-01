@@ -24,7 +24,7 @@ public record C2SBlueprintOpPayload(String op, String json) implements CustomPac
     public static final StreamCodec<RegistryFriendlyByteBuf, C2SBlueprintOpPayload> STREAM_CODEC =
             StreamCodec.composite(
                     ByteBufCodecs.stringUtf8(32), C2SBlueprintOpPayload::op,
-                    ByteBufCodecs.stringUtf8(600_000), C2SBlueprintOpPayload::json,
+                    ByteBufCodecs.stringUtf8(1_000_000), C2SBlueprintOpPayload::json,
                     C2SBlueprintOpPayload::new);
 
     @Override

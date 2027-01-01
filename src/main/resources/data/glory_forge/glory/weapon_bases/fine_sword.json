@@ -1,0 +1,11 @@
+{
+  "displayName": "良胚",
+  "tier": 1,
+  "weaponType": "glory_forge:sword",
+  "efficiency": 1.04,
+  "extraBudgetMb": 200,
+  "baseFills": [
+    { "material": "glory_forge:iron", "volumeMb": 400 }
+  ],
+  "description": "自带 400mb 铁底料，工艺 +4%，可额外填充 200mb。"
+}

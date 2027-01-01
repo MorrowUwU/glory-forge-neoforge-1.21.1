@@ -7,6 +7,7 @@ import com.morrow.glorymod.blueprint.Blueprint;
 import com.morrow.glorymod.blueprint.BlueprintEdits;
 import com.morrow.glorymod.blueprint.BlueprintException;
 import com.morrow.glorymod.blueprint.BlueprintIO;
+import com.morrow.glorymod.blueprint.WeaponBaseRules;
 import com.morrow.glorymod.part.MaterialFill;
 import com.morrow.glorymod.part.PartState;
 import com.morrow.glorymod.part.TransformData;
@@ -35,7 +36,8 @@ public record WorkbenchSession(
         int revision,
         Optional<Blueprint> blueprint,
         String handAnchorPartId,
-        TransformData handPoseOffset
+        TransformData handPoseOffset,
+        Optional<ResourceLocation> baseId
 ) {
 
     public enum Phase {
@@ -50,17 +52,25 @@ public record WorkbenchSession(
         this(blueprintId, weaponType, requiredSlots, parts, phase, revision, Optional.empty(), "");
     }
 
+    /** 兼容 9 参数构造器（docs/60 M2 修订：组装阶段选择的剑胚默认为空）。 */
+    public WorkbenchSession(Optional<ResourceLocation> blueprintId, ResourceLocation weaponType,
+                            List<String> requiredSlots, List<PartState> parts, Phase phase, int revision,
+                            Optional<Blueprint> blueprint, String handAnchorPartId, TransformData handPoseOffset) {
+        this(blueprintId, weaponType, requiredSlots, parts, phase, revision, blueprint, handAnchorPartId, handPoseOffset, Optional.empty());
+    }
+
     /** 兼容 8 参数构造器（手部姿态偏移默认 IDENTITY）。 */
     public WorkbenchSession(Optional<ResourceLocation> blueprintId, ResourceLocation weaponType,
                             List<String> requiredSlots, List<PartState> parts, Phase phase, int revision,
                             Optional<Blueprint> blueprint, String handAnchorPartId) {
-        this(blueprintId, weaponType, requiredSlots, parts, phase, revision, blueprint, handAnchorPartId, TransformData.IDENTITY);
+        this(blueprintId, weaponType, requiredSlots, parts, phase, revision, blueprint, handAnchorPartId, TransformData.IDENTITY, Optional.empty());
     }
 
     public WorkbenchSession {
         handAnchorPartId = handAnchorPartId == null ? "" : handAnchorPartId;
         blueprint = blueprint == null ? Optional.empty() : blueprint;
         handPoseOffset = sanitizeHandPoseOffset(handPoseOffset);
+        baseId = baseId == null ? Optional.empty() : baseId;
     }
 
     /** 手部姿态偏移只允许平移+旋转（缩放恒为 1），防止手部模型被缩放。 */
@@ -103,7 +113,8 @@ public record WorkbenchSession(
             Codec.INT.optionalFieldOf("revision", 0).forGetter(WorkbenchSession::revision),
             BLUEPRINT_JSON_CODEC.optionalFieldOf("blueprint").forGetter(WorkbenchSession::blueprint),
             Codec.STRING.optionalFieldOf("handAnchorPartId", "").forGetter(WorkbenchSession::handAnchorPartId),
-            TransformData.CODEC.optionalFieldOf("handPoseOffset", TransformData.IDENTITY).forGetter(WorkbenchSession::handPoseOffset)
+            TransformData.CODEC.optionalFieldOf("handPoseOffset", TransformData.IDENTITY).forGetter(WorkbenchSession::handPoseOffset),
+            ResourceLocation.CODEC.optionalFieldOf("base").forGetter(WorkbenchSession::baseId)
     ).apply(instance, WorkbenchSession::new));
 
     /** 演示部件 id：标准方块刀身（无蓝图的空工作台兼容原型）。 */
@@ -111,6 +122,16 @@ public record WorkbenchSession(
 
     public static final WorkbenchSession EMPTY = new WorkbenchSession(
             Optional.empty(), DEFAULT_WEAPON_TYPE, List.of(), List.of(), Phase.EDITING, 0, Optional.empty(), "");
+
+    /** docs/60 M2（修订）：设置组装阶段选用的剑胚 id（null/空 = 不选剑胚）。类型校验由调用方/服务端负责。 */
+    public WorkbenchSession withBaseId(ResourceLocation newBaseId) {
+        Optional<ResourceLocation> next = newBaseId == null ? Optional.empty() : Optional.of(newBaseId);
+        if (next.equals(baseId)) {
+            return this;
+        }
+        return new WorkbenchSession(blueprintId, weaponType, requiredSlots, parts, phase, revision + 1,
+                blueprint, handAnchorPartId, handPoseOffset, next);
+    }
 
     public WorkbenchSession withDemoPart() {
         if (!parts.isEmpty()) {
@@ -129,7 +150,7 @@ public record WorkbenchSession(
         List<PartState> next = new ArrayList<>(parts);
         next.add(demo);
         List<String> req = requiredSlots.isEmpty() ? List.of("blade") : requiredSlots;
-        return new WorkbenchSession(blueprintId, weaponType, req, List.copyOf(next), phase, revision + 1, blueprint, handAnchorPartId, handPoseOffset);
+        return new WorkbenchSession(blueprintId, weaponType, req, List.copyOf(next), phase, revision + 1, blueprint, handAnchorPartId, handPoseOffset, baseId);
     }
 
     /**
@@ -150,9 +171,10 @@ public record WorkbenchSession(
         } else {
             anchor = prevAnchor;
         }
+        Optional<ResourceLocation> nextBase = baseId.filter(id -> WeaponBaseRules.resolveSelected(Optional.of(id), bp.manifest().primaryWeaponType()) != null);
         return new WorkbenchSession(Optional.of(bp.manifest().id()), bp.manifest().primaryWeaponType(),
                 List.copyOf(bp.manifest().requiredSlots()), List.copyOf(newParts), phase, revision + 1,
-                Optional.of(bp), anchor, handPoseOffset);
+                Optional.of(bp), anchor, handPoseOffset, nextBase);
     }
 
     public WorkbenchSession withHandAnchor(String partId) {
@@ -160,12 +182,12 @@ public record WorkbenchSession(
         if (!clean.isEmpty() && part(clean) == null) {
             return this;
         }
-        return new WorkbenchSession(blueprintId, weaponType, requiredSlots, parts, phase, revision + 1, blueprint, clean, handPoseOffset);
+        return new WorkbenchSession(blueprintId, weaponType, requiredSlots, parts, phase, revision + 1, blueprint, clean, handPoseOffset, baseId);
     }
 
     public WorkbenchSession withHandPoseOffset(TransformData offset) {
         return new WorkbenchSession(blueprintId, weaponType, requiredSlots, parts, phase, revision + 1,
-                blueprint, handAnchorPartId, sanitizeHandPoseOffset(offset));
+                blueprint, handAnchorPartId, sanitizeHandPoseOffset(offset), baseId);
     }
 
     /** 默认手持锚点：优先 grip（握柄），其次 handle，否则首个部件；空部件列表返回空串。 */
@@ -228,7 +250,7 @@ public record WorkbenchSession(
             }
         }
         return Optional.of(new WorkbenchSession(blueprintId, weaponType, requiredSlots, List.copyOf(next),
-                phase, revision + 1, nextBp, handAnchorPartId, handPoseOffset));
+                phase, revision + 1, nextBp, handAnchorPartId, handPoseOffset, baseId));
     }
 
     /**
@@ -271,7 +293,7 @@ public record WorkbenchSession(
         List<PartState> nextParts = new ArrayList<>(parts);
         nextParts.set(index, part.withFills(List.copyOf(fills)));
         return Optional.of(new WorkbenchSession(blueprintId, weaponType, requiredSlots, List.copyOf(nextParts),
-                phase, revision + 1, blueprint, handAnchorPartId, handPoseOffset));
+                phase, revision + 1, blueprint, handAnchorPartId, handPoseOffset, baseId));
     }
 
     public Optional<WorkbenchSession> withPartPolish(String partId, PolishState polish) {
@@ -292,7 +314,7 @@ public record WorkbenchSession(
             return Optional.empty();
         }
         return Optional.of(new WorkbenchSession(blueprintId, weaponType, requiredSlots, List.copyOf(next),
-                phase, revision + 1, blueprint, handAnchorPartId, handPoseOffset));
+                phase, revision + 1, blueprint, handAnchorPartId, handPoseOffset, baseId));
     }
 
     public Optional<WorkbenchSession> withReplacedPart(String partId, PartState newPart) {
@@ -313,7 +335,7 @@ public record WorkbenchSession(
             return Optional.empty();
         }
         return Optional.of(new WorkbenchSession(blueprintId, weaponType, requiredSlots, List.copyOf(next),
-                phase, revision + 1, blueprint, handAnchorPartId, handPoseOffset));
+                phase, revision + 1, blueprint, handAnchorPartId, handPoseOffset, baseId));
     }
 
     public WorkbenchSession withPhase(Phase newPhase) {
@@ -321,7 +343,7 @@ public record WorkbenchSession(
             return this;
         }
         return new WorkbenchSession(blueprintId, weaponType, requiredSlots, parts, newPhase, revision + 1,
-                blueprint, handAnchorPartId, handPoseOffset);
+                blueprint, handAnchorPartId, handPoseOffset, baseId);
     }
 
     /** 成型后清空所有部件填充（材料已在填充时消耗，防止用同一批填充重复组装复制属性）。 */
@@ -331,7 +353,7 @@ public record WorkbenchSession(
             next.add(p.withFills(List.of()));
         }
         return new WorkbenchSession(blueprintId, weaponType, requiredSlots, List.copyOf(next), Phase.EDITING,
-                revision + 1, blueprint, handAnchorPartId, handPoseOffset);
+                revision + 1, blueprint, handAnchorPartId, handPoseOffset, baseId);
     }
     /** 替换指定部件的全部材料填充计划（用于锻造台“设定本部件材料”，不扣背包，组装时一次性扣料）。 */
     public Optional<WorkbenchSession> withPartMaterialFills(String partId, List<MaterialFill> newFills) {
@@ -360,6 +382,6 @@ public record WorkbenchSession(
         List<PartState> immutable = List.copyOf(next);
         Optional<Blueprint> nb = blueprint.map(bp -> BlueprintEdits.syncBlueprintFromParts(bp, immutable));
         return Optional.of(new WorkbenchSession(blueprintId, weaponType, requiredSlots, immutable,
-                phase, revision + 1, nb, handAnchorPartId, handPoseOffset));
+                phase, revision + 1, nb, handAnchorPartId, handPoseOffset, baseId));
     }
 }
