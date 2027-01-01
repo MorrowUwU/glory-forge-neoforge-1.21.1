@@ -103,6 +103,11 @@ public final class Rules {
                     }
                     r.configVersion=4;
                 }
+                // v4→v5（docs/77）：生成算法 v4「铺满棋盘」给路线更长的预算（runePathMax 2.8→3.0，11×11 上限 33 步）
+                if(r.configVersion<5){
+                    if(obj!=null) r.runePathMax=migrate(obj,"runePathMax",2.8f,3.0f,r.runePathMax);
+                    r.configVersion=5;
+                }
             }
             if(r!=null && r.caps.length==3 && r.caps[0]>0 && r.caps[0]<=r.caps[1] && r.caps[1]<1 && r.caps[2]==1 && r.runes.length>0 && r.runes.length<=16 && r.periodMs>500 && r.complexityPerHit>0 && r.partsPerHit>0 && r.maxBaseHits>=2 && r.complexityPeriodMs>=0 && r.complexityWindowFactor>=0 && r.overchargePerHit>=0 && r.maxExtraGroups>=1 && r.maxQuality>=1 && r.good>=r.perfect && r.perfect>0 && r.decayAt>0 && r.polishMs>0 && r.mazeMs>0 && r.retryCap>0 && r.polishSlots>0 && r.durabilityLock>=1 && r.switchCost>=0 && r.mazeFacesStep>0 && r.facesPerLevel>0 && r.minPeriodMs>0 && r.extraHits>0 && r.minimumIntegrity>=0 && r.minimumIntegrity<=1 && r.guarantee<r.floor && r.polishGain>=0 && r.polishImproveScale>=0 && r.polishMax>0 && r.polishCost!=null && r.polishChargePerDurability>=0 && r.polishChargePerHit>=0
                 && r.polishQualitySigma>0 && r.polishQualityMin>0 && r.polishQualityMin<=1 && r.polishQualityMean>=r.polishQualityMin && r.polishQualityMean<=1
@@ -122,8 +127,8 @@ public final class Rules {
         } catch(Exception ex){com.morrow.glorymod.GloryForge.LOGGER.warn("工艺配置读取失败",ex);}
         return defaults;
     }
-    /** 配置版本：0/缺失=旧版配置（load 时做默认值迁移）；1=docs/70；2=docs/72 起（普通传送阵默认改必经）；3=docs/74 v4（可擦改的一笔刻符）；4=docs/75 单档 11×11「永久迷雾 + 逐个显现符眼」。 */
-    public int configVersion=4;
+    /** 配置版本：0/缺失=旧版配置（load 时做默认值迁移）；1=docs/70；2=docs/72 起；3=docs/74 v4；4=docs/75 单档 11×11 永久迷雾；5=docs/77 生成算法 v4（铺满棋盘，runePathMax 3.0）。 */
+    public int configVersion=5;
     public float[] caps={.7f,.9f,1};
     public float guarantee=.2f, floor=.25f, masterQuality=1, expertQuality=.85f;
     /** extra 目前用烈焰棒占位，后续换成昂贵材料只改此配置；追加锤每组额外消耗 1 个并追加 extraHits 锤。 */
@@ -148,9 +153,9 @@ public final class Rules {
     public float wallPenalty=.12f, slowPenalty=.60f, retryCap=.9f, polishBonus=.25f, trapCost=.12f, reward=.06f;
     /** 一笔刻符（docs/59）：步数容差 = 标准步数 × runeSlack，超出部分才按 slowPenalty 扣品质；障格比例 = base + 难度 × step。 */
     public float runeSlack=.05f, runeObstacleBase=.30f, runeObstacleStep=.06f;
-    /** 灵纹迷宫（docs/59 v2 / docs/74 v4 / docs/75 单档）：单档 11×11，死胡同编织比例 = runeBraidBase + 难度 × runeBraidStep
-     *  （默认 0.55/0，回路多、路线有得选）；最短解目标长度 = [runePathMin, runePathMax] × n 步。 */
-    public float runeBraidBase=.55f, runeBraidStep=0f, runePathMin=2.0f, runePathMax=2.8f;
+    /** 灵纹迷宫（docs/59 v2 / docs/74 v4 / docs/75 单档 / docs/77 生成算法 v4）：单档 11×11，死胡同编织比例 = runeBraidBase + 难度 × runeBraidStep
+     *  （默认 0.55/0，回路多、路线有得选）；最短解目标长度 = [runePathMin, runePathMax] × n 步（默认 2.0~3.0：留足预算走一条绕遍棋盘的长路线）。 */
+    public float runeBraidBase=.55f, runeBraidStep=0f, runePathMin=2.0f, runePathMax=3.0f;
     /** 灵纹迷宫棋盘尺寸与符眼数（docs/69 起可调；docs/75 起默认单档）：n = runeMazeBase + 难度 × runeMazeStep（默认 11×11），
      *  符眼 = runeEyesBase + 难度 × runeEyesStep（默认 5）；三个难度槽位默认取同一组值。 */
     public int runeMazeBase=11, runeMazeStep=0, runeEyesBase=5, runeEyesStep=0;

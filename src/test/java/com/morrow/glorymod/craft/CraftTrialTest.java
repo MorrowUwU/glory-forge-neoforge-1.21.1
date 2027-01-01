@@ -330,6 +330,9 @@ class CraftTrialTest {
             int n = 11, eyes = 5;
             int minLen = Math.round(r.runePathMin * n), maxLen = Math.round(r.runePathMax * n);
             int seedsWithAllIceOnPath = 0, iceOnPathTotal = 0, iceTotal = 0, seeds = 120;
+            int spreadQuad4 = 0, eyeMinSum = 0;
+            double eyePairSum = 0;
+            long spreadRevealSum = 0;
             for (int seed = 0; seed < seeds; seed++) {
                 Trial t = trial("rune", d, seed, r);
                 assertEquals(n, t.cols, "maze size follows difficulty");
@@ -480,6 +483,25 @@ class CraftTrialTest {
                     check(best != null && best.length - 1 == t.par,
                             "v3: free-order par is the optimal tour length: " + t.par + " vs " + (best == null ? -1 : best.length - 1));
                 }
+                // 生成算法 v4（docs/77 铺满棋盘）聚合指标：符眼覆盖四象限、彼此拉开、沿线照亮大半棋盘
+                boolean[] qd = new boolean[4];
+                for (int e : eyeAt) qd[(e / n >= n / 2 ? 2 : 0) + (e % n >= n / 2 ? 1 : 0)] = true;
+                int qc = 0;
+                for (boolean b : qd) if (b) qc++;
+                if (qc == 4) spreadQuad4++;
+                int mn = 99;
+                double ps = 0;
+                int pc = 0;
+                for (int i = 0; i < eyeAt.length; i++)
+                    for (int j = i + 1; j < eyeAt.length; j++) {
+                        int dd = Math.abs(eyeAt[i] % n - eyeAt[j] % n) + Math.abs(eyeAt[i] / n - eyeAt[j] / n);
+                        mn = Math.min(mn, dd);
+                        ps += dd;
+                        pc++;
+                    }
+                eyeMinSum += mn;
+                eyePairSum += ps / pc;
+                spreadRevealSum += Trial.revealCount(n, t.solution);
                 assertEquals(gateCells, gatesOnPath, "docs/72: every gate sits on the witness route");
                 iceTotal += iceCells;
                 iceOnPathTotal += iceOnPath;
@@ -524,6 +546,12 @@ class CraftTrialTest {
                     "docs/72: most ice cells sit on the witness route (" + iceOnPathTotal + "/" + iceTotal + ")");
             check(seedsWithAllIceOnPath * 10 >= seeds * 8,
                     "docs/72: at least 80% of runs have all ice on the witness route (" + seedsWithAllIceOnPath + "/" + seeds + ")");
+            check(spreadQuad4 * 100 >= seeds * 85,
+                    "docs/77: at least 85% of runs have eyes in all four quadrants (" + spreadQuad4 + "/" + seeds + ")");
+            check(spreadRevealSum * 100 >= (long) seeds * n * n * 52,
+                    "docs/77: witness route reveals >= 52% of the board on average (" + (spreadRevealSum / (double) seeds) + "/" + (n * n) + ")");
+            check(eyeMinSum >= seeds * 3.0, "docs/77: eyes keep their distance (avg min pairwise " + (eyeMinSum / (double) seeds) + ")");
+            check(eyePairSum >= seeds * 5.0, "docs/77: eyes spread across the whole board (avg pairwise " + (eyePairSum / seeds) + ")");
         }
     }
 

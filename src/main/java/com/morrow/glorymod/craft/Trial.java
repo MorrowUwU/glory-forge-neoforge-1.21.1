@@ -123,12 +123,58 @@ public final class Trial {
         boolean decoy=pairs>=2 && !optional && flag(rules.runePortalDecoy,diff);
         int minSkip=Math.max(1,rules.runePortalMinSkip), maxSkip=Math.max(minSkip,rules.runePortalMaxSkip);
         int needChoices=diff==0?1:2;
+        boolean spread=pairs>0 && !optional && !decoy;
         Random rnd=new Random(seed^0x9E3779B97F4A7C15L);
-        Carved res=null, fallback=null;
-        for(int maze=0;maze<MAZE_ATTEMPTS && res==null;maze++){
+        Carved res=null, fallback=null, bestSpread=null;
+        int bestSpreadScore=-1;
+        int mazeLimit=spread?Math.min(MAZE_ATTEMPTS,SPREAD_MAZE_TRIES):MAZE_ATTEMPTS;
+        for(int maze=0;maze<mazeLimit && res==null;maze++){
             int[] base=perfectMaze(n,rnd);
             braidMaze(base,n,braid,rnd);
-            for(int sp=0;sp<START_PAIRS && res==null;sp++){
+            if(spread){
+                // 生成算法 v4（docs/77）：枚举左右边界所有出入口组合 → 预先按「路线穿过的象限数、长度」排序，挑最绕最长的几条；
+                // 沿路线前段铺符眼、后段摆传送阵；候选按棋盘利用度评分，最优者胜出（找到满格候选立即收工）。
+                List<int[]> raw=new ArrayList<>();
+                int lo=minLen+minSkip, hi=maxLen+maxSkip;
+                for(int sr=0;sr<n;sr++){
+                    int[] dist=bfsDist(base,n,sr*n);
+                    for(int gr=0;gr<n;gr++){
+                        int L0=dist[gr*n+n-1];
+                        if(L0>=lo&&L0<=hi)raw.add(new int[]{sr,gr,L0});
+                    }
+                }
+                shuffle(raw,rnd);
+                List<int[]> sp=new ArrayList<>(); // {sr,gr,L0,quads,reveal}
+                for(int[] pr:raw){
+                    int[] pth=bfsPath(base,n,pr[0]*n,pr[1]*n+n-1);
+                    if(pth==null)continue;
+                    sp.add(new int[]{pr[0],pr[1],pth.length-1,quadMask(n,pth),revealCount(n,pth)});
+                }
+                sp.sort((a,b)->{
+                    int qa=Integer.bitCount(a[3]), qb=Integer.bitCount(b[3]);
+                    if(qa!=qb)return qb-qa;
+                    if(a[4]!=b[4])return b[4]-a[4]; // 同样穿满四象限时，优先照亮格数多的路线
+                    return b[2]-a[2];
+                });
+                int lim=Math.min(sp.size(),SPREAD_PAIR_TRIES);
+                for(int pi=0;pi<lim&&res==null;pi++){
+                    int[] pr=sp.get(pi);
+                    int[] walls=base.clone();
+                    int s=pr[0]*n, g=pr[1]*n+n-1;
+                    walls[s]&=~WALL_W; walls[g]&=~WALL_E;
+                    int[] path=bfsPath(walls,n,s,g);
+                    if(path==null||path.length-1!=pr[2])continue;
+                    Carved cand=placeSpread(n,eyes,walls,s,g,path,minLen,maxLen,minSkip,maxSkip,lock,rnd);
+                    if(cand==null)continue;
+                    if(freeOrder)cand=refineFreeOrder(n,walls,cand,minLen);
+                    int sc=spreadScore(n,cand);
+                    if(sc>bestSpreadScore){bestSpreadScore=sc;bestSpread=cand;}
+                    if(!spreadCoverageOK(n,cand,true))continue;
+                    if(nearTieSegments(n,walls,cand.path,cand.eyeCells,cand.portals,cand.oneWay)>=needChoices)res=cand;
+                }
+                continue;
+            }
+            for(int spn=0;spn<START_PAIRS && res==null;spn++){
                 int sr=rnd.nextInt(n), gr=rnd.nextInt(n);
                 if(sr==gr)gr=(gr+1)%n;
                 int[] walls=base.clone();
@@ -142,17 +188,12 @@ public final class Trial {
                 else if(optional) cand=tryOptional(n,eyes,walls,s,g,plain,minLen,maxLen,minSkip,rnd);
                 else cand=tryRequired(n,eyes,walls,s,g,plain,minLen,maxLen,minSkip,maxSkip,decoy,lock,rnd);
                 if(cand==null)continue;
-                if(freeOrder){
-                    // 自由顺序：用状态 BFS 求真正最短的访问次序（传送按一次性使用处理，锁定传送阵按规则限制），见证路线随之更新
-                    int[] better=bestFreeOrderPath(n,walls,cand.start,cand.goal,cand.eyeCells,cand.portals,cand.oneWay,cand.lock);
-                    if(better!=null && better.length-1>=minLen && better.length<cand.path.length)
-                        cand=new Carved(cand.walls,cand.start,cand.goal,better,better.length-1,cand.portals,cand.oneWay,cand.lock,cand.eyeCells);
-                }
+                if(freeOrder)cand=refineFreeOrder(n,walls,cand,minLen);
                 if(fallback==null)fallback=cand;
                 if(nearTieSegments(n,walls,cand.path,cand.eyeCells,cand.portals,cand.oneWay)>=needChoices){res=cand;break;}
             }
         }
-        if(res==null)res=fallback;
+        if(res==null)res=spread?bestSpread:fallback;
         if(res==null){ carveFallback(n,eyes,rules,diff,freeOrder); return; }
         buildBoard(n,res.start,res.goal,res.eyeCells,res.walls,res.path,res.portals,res.oneWay,res.lock||lock,freeOrder);
         reveal(fogAt(rules,diff),res.start); // 永久迷雾（docs/75）：开局照亮入口周围
@@ -197,6 +238,14 @@ public final class Trial {
         z=(z^(z>>>27))*0x94D049BB133111EBL;
         z=z^(z>>>31);
         return cands.get((int)Long.remainderUnsigned(z,cands.size()));
+    }
+
+    /** 自由顺序（仅配置/词缀开启时）：用状态 BFS 求真正最短的访问次序替换见证路线（docs/74）；不更短则保持原样。 */
+    private static Carved refineFreeOrder(int n,int[] walls,Carved cand,int minLen){
+        int[] better=bestFreeOrderPath(n,walls,cand.start,cand.goal,cand.eyeCells,cand.portals,cand.oneWay,cand.lock);
+        if(better!=null&&better.length-1>=minLen&&better.length<cand.path.length)
+            return new Carved(cand.walls,cand.start,cand.goal,better,better.length-1,cand.portals,cand.oneWay,cand.lock,cand.eyeCells);
+        return cand;
     }
 
     /** 无传送阵（配置关闭）：见证路径即普通最短路。 */
@@ -314,6 +363,133 @@ public final class Trial {
         int[] out=new int[idx.length];
         for(int k=0;k<idx.length;k++)out[k]=path[idx[k]];
         return out;
+    }
+    // ---------- 生成算法 v4：挑最长的出入口最短路 + 全盘铺符眼（docs/77） ----------
+    /** 棋盘利用度门槛：沿见证路线走一圈（迷雾半径 1）至少照亮多少百分比棋盘（docs/77）。 */
+    static final int SPREAD_COVER_PCT=58;
+    /** 每张迷宫最多试几条「最绕最长出入口最短路」候选（docs/77）。 */
+    private static final int SPREAD_PAIR_TRIES=16;
+    /** 铺点模式最多换几张迷宫（找不到满格候选就取已试候选里评分最高的，控制耗时；docs/77）。 */
+    private static final int SPREAD_MAZE_TRIES=24;
+    /**
+     * 生成算法 v4（docs/77）：符眼/传送阵不再挤在最短路的某一小段上，而是铺满整张棋盘——
+     * ① 每张迷宫枚举左右边界的所有出入口组合，只保留路线长在 [minLen+minSkip, maxLen+maxSkip] 的组合，按长度从长到短试（直径思路）；
+     * ② 沿选中的长路线摆符眼：均匀铺在路线前段 [1..A−1]（等距），让符眼顺着一条绕遍棋盘的路线展开；
+     * ③ 传送阵 A→B 放在最后一个符眼之后，跳过 skip∈[minSkip,maxSkip] 步，par = 路线长 − skip（锁定传送阵规则自然满足：符眼全亮才走到 A）；
+     * ④ 候选还要过「棋盘利用度」筛选（四象限都有符眼、眼间距 ≥3、沿线照亮 ≥55% 棋盘）。
+     */
+    private static Carved placeSpread(int n,int eyes,int[] walls,int s,int g,int[] path,int minLen,int maxLen,int minSkip,int maxSkip,boolean lock,Random rnd){
+        int L0=path.length-1;
+        List<int[]> tries=new ArrayList<>(); // {i(A 下标), skip}
+        for(int skip=minSkip;skip<=maxSkip;skip++){
+            int par=L0-skip;
+            if(par<minLen||par>maxLen)continue;
+            int iMax=L0-2-skip; // j=i+skip+1 ≤ L0-1（B 必须在出口之前）
+            for(int i=iMax;i>=eyes+1;i--) tries.add(new int[]{i,skip});
+        }
+        if(tries.isEmpty())return null;
+        shuffle(tries,rnd);
+        tries.sort((a,b)->b[0]-a[0]); // 稳定排序：A 越靠后越好（符眼区更大、铺得更开），同 i 随机
+        int lim=Math.min(tries.size(),16);
+        Carved best=null; int bestScore=-1;
+        for(int t=0;t<lim;t++){
+            int i=tries.get(t)[0], skip=tries.get(t)[1];
+            int j=i+skip+1;
+            int A=path[i], B=path[j];
+            if(manhattan(A,B,n)<3)continue;
+            int[] baseIdx=pickIndices(1,i-1,eyes);
+            if(baseIdx==null)continue;
+            int[] wit=new int[i+1+(L0-j+1)];
+            System.arraycopy(path,0,wit,0,i+1);
+            System.arraycopy(path,j,wit,i+1,L0-j+1);
+            // 同一 (i,skip) 下微调符眼下标（±1，保持递增），取铺得最开的那个
+            for(int v=0;v<4;v++){
+                int[] idx=v==0?baseIdx:varyEyeIdx(baseIdx,1,i-1,rnd);
+                Carved cand=new Carved(walls,s,g,wit,L0-skip,new int[]{A,B},new boolean[]{false},lock,eyeCellsOf(path,idx));
+                int sc=spreadScore(n,cand);
+                if(sc>bestScore){bestScore=sc;best=cand;}
+            }
+        }
+        return best;
+    }
+    /** 符眼下标微调（±1，保持严格递增且在 [lo,hi] 内），用来在路线同一段上把符眼挪到更分散的格子。 */
+    private static int[] varyEyeIdx(int[] base,int lo,int hi,Random rnd){
+        int[] a=base.clone();
+        for(int k=0;k<a.length;k++){
+            int v=Math.clamp(a[k]+rnd.nextInt(3)-1,lo,hi);
+            if(k>0)v=Math.max(v,a[k-1]+1);
+            if(k<a.length-1)v=Math.min(v,hi-(a.length-1-k));
+            a[k]=v;
+        }
+        return a;
+    }
+    /** 格子集合落在哪些 2×2 象限（bit0 左上、bit1 右上、bit2 左下、bit3 右下）。 */
+    private static int quadMask(int n,int[] cells){
+        int m=0;
+        for(int e:cells)if(e>=0&&e<n*n)m|=1<<((e/n>=n/2?2:0)+(e%n>=n/2?1:0));
+        return m;
+    }
+    /** 棋盘利用度评分（docs/77）：象限覆盖数 >> 符眼最小间距 ≥ 沿线照亮比例 ≥ 符眼外接框跨度。 */
+    private static int spreadScore(int n,Carved cand){
+        int total=n*n;
+        int qc=Integer.bitCount(quadMask(n,cand.eyeCells));
+        int minD=n*2;
+        int rmin=n, rmax=-1, cmin=n, cmax=-1;
+        for(int i=0;i<cand.eyeCells.length;i++){
+            int e=cand.eyeCells[i];
+            rmin=Math.min(rmin,e/n); rmax=Math.max(rmax,e/n);
+            cmin=Math.min(cmin,e%n); cmax=Math.max(cmax,e%n);
+            for(int j=i+1;j<cand.eyeCells.length;j++)minD=Math.min(minD,manhattan(e,cand.eyeCells[j],n));
+        }
+        if(cand.eyeCells.length<2)minD=5;
+        int reveal=revealCount(n,cand.path)*100/Math.max(1,total);
+        return qc*1000+Math.min(minD,6)*80+reveal*12+(rmax-rmin+cmax-cmin)*10;
+    }
+    /** 单源 BFS 距离（只看墙；-1=不可达）。 */
+    private static int[] bfsDist(int[] walls,int n,int start){
+        int total=n*n;
+        int[] dist=new int[total]; Arrays.fill(dist,-1);
+        int[] q=new int[total]; int qh=0,qt=0; q[qt++]=start; dist[start]=0;
+        while(qh<qt){
+            int cur=q[qh++]; int c=cur%n, r=cur/n;
+            for(int d=0;d<4;d++){
+                if((walls[cur]&(1<<d))!=0)continue;
+                int nc=c+DX[d], nr=r+DY[d];
+                if(nc<0||nr<0||nc>=n||nr>=n)continue;
+                int nb=nr*n+nc;
+                if(dist[nb]!=-1)continue;
+                dist[nb]=dist[cur]+1; q[qt++]=nb;
+            }
+        }
+        return dist;
+    }
+    /** 沿路线的「照亮格数」（以路线每格为中心、曼哈顿距离 ≤1 的并集，等于迷雾规则下沿这条线走一圈能看到的格子数）。 */
+    static int revealCount(int n,int[] path){
+        int total=n*n; boolean[] vis=new boolean[total];
+        for(int cell:path){
+            int cx=cell%n, cy=cell/n;
+            for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
+                if(Math.abs(dx)+Math.abs(dy)>1)continue;
+                int nx=cx+dx, ny=cy+dy;
+                if(nx>=0&&ny>=0&&nx<n&&ny<n)vis[ny*n+nx]=true;
+            }
+        }
+        int c=0; for(boolean b:vis)if(b)c++;
+        return c;
+    }
+    /** 棋盘利用度筛选（docs/77）：四象限都有符眼、任意两符眼曼哈顿距离 ≥3、沿线照亮 ≥SPREAD_COVER_PCT% 棋盘。 */
+    private static boolean spreadCoverageOK(int n,Carved cand,boolean spread){
+        if(!spread)return true;
+        int total=n*n;
+        boolean[] q=new boolean[4];
+        for(int e:cand.eyeCells){
+            if(e<0||e>=total)return false;
+            q[(e/n>=n/2?2:0)+(e%n>=n/2?1:0)]=true;
+        }
+        for(boolean b:q)if(!b)return false;
+        for(int i=0;i<cand.eyeCells.length;i++)for(int j=i+1;j<cand.eyeCells.length;j++)
+            if(manhattan(cand.eyeCells[i],cand.eyeCells[j],n)<3)return false;
+        return revealCount(n,cand.path)*100>=total*SPREAD_COVER_PCT;
     }
 
     /** 兜底盘面（极端情况）：横穿走廊，无传送阵。 */
