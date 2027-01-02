@@ -837,7 +837,7 @@ class CraftTrialTest {
         assertNull(gem.grid, "gem no longer builds a carve board");
         assertEquals(4, gem.gemLen, "cipher length is 4");
         assertEquals(5, gem.gemSymbols, "five rune symbols");
-        assertEquals(7, gem.gemMaxTries, "seven attempts");
+        assertEquals(10, gem.gemMaxTries, "ten attempts");
         assertEquals(4, gem.gemCode.length, "secret code generated");
         assertEquals(4, gem.gemGuess.length, "guess row allocated");
         assertFalse(gem.accept(99, 100, r), "unknown cipher key rejected");
@@ -904,8 +904,8 @@ class CraftTrialTest {
         // 直接解出：第 2 次
         check(cipherGuess(t, r, 0, 0, 1, 2), "correct guess accepted");
         check(t.done && !t.failed && t.gemSolved == 2, "solved on the second attempt");
-        assertEquals(0.95f, t.quality(r), 1e-5, "second-attempt quality = 0.95");
-        assertEquals(0.99f, Trial.gemScale(t.quality(r)), 1e-5f, "gem scale at 0.95 = 0.99");
+        assertEquals(1f - 0.30f / 9f, t.quality(r), 1e-4, "second-attempt quality drops one step (1 - 0.30/9)");
+        assertEquals(0.80f + 0.20f * (1f - 0.30f / 9f), Trial.gemScale(t.quality(r)), 1e-4f, "gem scale follows the new quality step");
         assertFalse(t.accept(0, t.time + 100, r), "no input after completion");
     }
 
@@ -919,8 +919,8 @@ class CraftTrialTest {
             check(cipherGuess(t, r, wrong), "wrong guess " + (i + 1) + " accepted");
             assertEquals(i + 1, t.cipherAttempts(), "attempt count increments");
         }
-        check(t.done && t.failed && t.gemSolved == 0, "seven wrong guesses fail the trial");
-        assertEquals(0.70f, t.quality(r), 1e-5, "failed/7-attempt floor quality = 0.70");
+        check(t.done && t.failed && t.gemSolved == 0, "using up all ten attempts fails the trial");
+        assertEquals(0.70f, t.quality(r), 1e-5, "failed/10-attempt floor quality = 0.70");
         assertEquals(0.94f, Trial.gemScale(t.quality(r)), 1e-5f, "gem scale at 0.70 = 0.94");
         assertFalse(t.accept(Trial.CIPHER_SUBMIT, t.time + 100, r), "no input after failure");
 

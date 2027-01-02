@@ -19,7 +19,7 @@ public final class Trial {
     /** 玩家在宝石编辑页选择的形状（模型名）；空则按该宝石类型默认样式。 */
     public String model="";
     /** 宝石·嵌灵解纹（docs/79）：4 位灵纹密码（符号 0..gemSymbols-1），最多 gemMaxTries 次提交；记录每次猜测与反馈供两端绘制/存档恢复。 */
-    public int gemLen=4, gemSymbols=5, gemMaxTries=7, gemSolved;
+    public int gemLen=4, gemSymbols=5, gemMaxTries=10, gemSolved;
     public int[] gemCode=new int[0], gemGuess=new int[0], gemTries=new int[0], gemExact=new int[0], gemPartial=new int[0];
     /** 解纹用尽次数仍未解出（Trial.done=true 且 failed=true；服务端不镶嵌、不消耗宝石）。 */
     public boolean failed;
@@ -84,7 +84,7 @@ public final class Trial {
     // ---------- 宝石 · 嵌灵解纹（docs/79：Mastermind 式 4 位灵纹推断小游戏） ----------
     /** 初始化解纹密码：4 位、5 种符号（可重复，排除全同）；用 splitmix64 从种子派生，避免相邻种子相关。 */
     private void initGemCipher(){
-        gemLen=4; gemSymbols=5; gemMaxTries=7; gemSolved=0; failed=false;
+        gemLen=4; gemSymbols=5; gemMaxTries=10; gemSolved=0; failed=false;
         gemGuess=new int[gemLen]; Arrays.fill(gemGuess,-1);
         gemTries=new int[0]; gemExact=new int[0]; gemPartial=new int[0];
         long z=seed+0x434950484552L;
@@ -113,11 +113,13 @@ public final class Trial {
     }
     /** 从打包值取出第 i 格符号。 */
     public static int cipherAt(int packed,int i){return (packed>>(i*3))&7;}
-    /** 解纹次数对应的契合度：1 次=1.00，每多 1 次 -0.05，7 次=0.70。 */
-    public float cipherQuality(){
-        if(cipherAttempts()<=0)return 0.70f;
-        return Math.max(0.70f,1f-0.05f*Math.max(0,cipherAttempts()-1));
+    /** 解纹次数对应的契合度：1 次=1.00，随次数线性下降到用尽次数（gemMaxTries）=0.70（10 次时每多 1 次约 -3.3%）。 */
+    public float cipherQualityAt(int attempts){
+        if(attempts<=0)return 0.70f;
+        float step=0.30f/Math.max(1,gemMaxTries-1);
+        return Math.max(0.70f,1f-step*Math.max(0,attempts-1));
     }
+    public float cipherQuality(){return cipherQualityAt(cipherAttempts());}
     /** 宝石属性倍率：契合度 q∈[0.70,1.00] → 0.94~1.00（docs/79）。 */
     public static float gemScale(float q){return 0.80f+0.20f*Math.max(0f,Math.min(1f,q));}
     /** 解纹输入：0..gemSymbols-1 填入下一个空位；CIPHER_BACK 退格；CIPHER_CLEAR 清空；CIPHER_SUBMIT 提交并记录金/银点反馈。 */

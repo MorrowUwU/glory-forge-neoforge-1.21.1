@@ -1195,16 +1195,18 @@ public final class CraftScreen extends Screen {
     }
     private void gemTrial(GuiGraphics g){
         int len=Math.max(1,t.gemLen);
-        int size=24, pitch=28, rowH=30;
-        int left=x+20, top=y+26;
         int tries=t.cipherAttempts(), max=Math.max(1,t.gemMaxTries);
+        // 10 行猜测历史：压缩到 25px 行高、20px 方块，仍落在 242px 可绘区（y+24..y+274）内
+        int rowH=max>8?25:30;
+        int size=rowH-5, pitch=size+4;
+        int left=x+20, top=y+24;
         for(int r=0;r<max;r++){
             int ry=top+r*rowH;
             boolean cur=r==tries && !t.done;
             if(cur){
-                g.fill(left-5,ry-3,left+len*pitch+8,ry+size+3,0x40FFD98A);
-                g.fill(left-5,ry-3,left+len*pitch+8,ry-2,GOLD);g.fill(left-5,ry+size+2,left+len*pitch+8,ry+size+3,GOLD);
-                g.fill(left-5,ry-3,left-4,ry+size+3,GOLD);g.fill(left+len*pitch+7,ry-3,left+len*pitch+8,ry+size+3,GOLD);
+                g.fill(left-5,ry-2,left+len*pitch+8,ry+size+2,0x40FFD98A);
+                g.fill(left-5,ry-2,left+len*pitch+8,ry-1,GOLD);g.fill(left-5,ry+size+1,left+len*pitch+8,ry+size+2,GOLD);
+                g.fill(left-5,ry-2,left-4,ry+size+2,GOLD);g.fill(left+len*pitch+7,ry-2,left+len*pitch+8,ry+size+2,GOLD);
             } else if(r>tries){
                 for(int i=0;i<len;i++)cipherTile(g,left+i*pitch,ry,size,-1);
             }
@@ -1213,7 +1215,7 @@ public final class CraftScreen extends Screen {
                 for(int i=0;i<len;i++)cipherTile(g,left+i*pitch,ry,size,Trial.cipherAt(packed,i));
                 int ex=t.gemExact!=null&&r<t.gemExact.length?t.gemExact[r]:0;
                 int pa=t.gemPartial!=null&&r<t.gemPartial.length?t.gemPartial[r]:0;
-                int bx=left+len*pitch+14, by=ry+5;
+                int bx=left+len*pitch+12, by=ry+Math.max(1,(size-17)/2);
                 for(int p=0;p<4;p++){
                     int col=p<ex?GOLD:(p<ex+pa?CIPHER_SILVER:0xFF3A3026);
                     cipherPeg(g,bx+(p%2)*10,by+(p/2)*10,col);
@@ -1246,8 +1248,8 @@ public final class CraftScreen extends Screen {
         button(g,rx,160,86,"退格",()->play(Trial.CIPHER_BACK));
         button(g,rx+92,160,90,"清空",()->play(Trial.CIPHER_CLEAR));
         button(g,rx,184,182,"提交解纹  /  Enter",()->play(Trial.CIPHER_SUBMIT));
-        float nextQ=1f-0.05f*Math.max(0,tries);
-        text(g,rx,208,"下次解出契合 "+Math.round(Trial.gemScale(Math.max(0.70f,nextQ))*100)+"%",ACCENT);
+        float nextQ=t.cipherQualityAt(tries+1);
+        text(g,rx,208,"下次解出契合 "+Math.round(Trial.gemScale(nextQ)*100)+"%",ACCENT);
         text(g,rx,222,"次数越少，契合度越高",DIM);
         text(g,rx,234,"失败不消耗宝石，可重新挑战",DIM);
         text(g,rx,246,"Backspace 退格 · C 清空",DIM);
