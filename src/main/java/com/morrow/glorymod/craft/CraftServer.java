@@ -167,7 +167,9 @@ public final class CraftServer {
         }
         Save s=load();Trial resume=null;
         // 宝石镶嵌改为「嵌灵解纹」小游戏（docs/79）：旧版本没有 gemCode 的 gem 存档不恢复，避免卡在空盘面
-        if(s!=null && s.owner.equals(player.getUUID()) && s.trial.kind.equals(kind) && s.trial.part.equals(id) && s.revision==revision(forge) && !s.trial.done
+        // 符文/解纹完成后会停留在完成界面等玩家点「完成」，退出再进仍可恢复完成界面
+        boolean doneResumable=kind.equals("rune")||kind.equals("gem");
+        if(s!=null && s.owner.equals(player.getUUID()) && s.trial.kind.equals(kind) && s.trial.part.equals(id) && s.revision==revision(forge) && (!s.trial.done||doneResumable)
                 && (!kind.equals("rune") || (s.trial.cols>0 && s.trial.grid!=null && s.trial.grid.length==s.trial.cols*s.trial.cols && s.trial.walls!=null && s.trial.walls.length==s.trial.cols*s.trial.cols && s.trial.trail!=null && s.trial.trail.length>=s.trial.cols*s.trial.cols
                 && (s.trial.portals==null || (s.trial.portals.length%2==0 && s.trial.portals.length<=8))))
                 && (!kind.equals("gem") || (s.trial.gemCode!=null && s.trial.gemLen>0 && s.trial.gemCode.length==s.trial.gemLen && s.trial.gemGuess!=null && s.trial.gemGuess.length==s.trial.gemLen))){resume=s.trial;clock(resume);
@@ -189,6 +191,7 @@ public final class CraftServer {
             case "open" -> c.show(q.kind(),q.part(),q.item());
             case "start" -> c.start(q);
             case "key" -> c.key(q);
+            case "finish" -> c.finish(q);
             case "skip" -> c.skip(q);
             case "cancel" -> {Save s=c.load();if(s!=null&&s.owner.equals(p.getUUID())&&s.trial.seed==q.seed())c.store(null);}
         }
@@ -404,14 +407,36 @@ public final class CraftServer {
         }
         if(polishNow && toolItem!=null && t.lastStepValid) AssemblyService.consumeItem(player,toolItem,1);
         if(!t.done){store(s);return;}
-        store(null);
         if(t.kind.equals("gem") && t.failed){
-            // 解纹失败（docs/79）：不扣宝石、不写成品，回到宝石编辑页并保留提示（宝石未消耗，可重新挑战）
+            // 旧版次数用尽失败兼容：不扣宝石、不写成品，回到宝石编辑页
+            store(null);
             PartState pp=part(t.part);
             CraftPacket.send(player,new View("gem",t.part,t.item,R,null,"解纹失败 · 宝石未消耗，可重新挑战",pp==null?0:faces(pp,false),pp==null?0:slots(pp),List.of(),"",-1,.5f,.5f));
             return;
         }
+        if(t.kind.equals("rune") || t.kind.equals("gem")){
+            // docs/80：收笔/解纹完成后不立刻退出，保留存档并回发完成态 View，等玩家点「完成」发 finish 再结算
+            store(s);
+            PartState pp=part(t.part);
+            CraftPacket.send(player,new View(t.kind,t.part,t.item,R,t,"",pp==null?0:faces(pp,false),pp==null?0:slots(pp),List.of(),"",-1,.5f,.5f));
+            return;
+        }
+        store(null);
         if(t.extra)cost(R.extra,t.extraGroups);if(t.kind.equals("rune")&&!rune(t))return;if(t.kind.equals("gem")&&!gem(t))return;
+        apply(t,t.quality(R));
+    }
+    /** 符文/解纹完成界面的「完成」确认（docs/80）：此时才真正扣材料与写入成品，避免成功瞬间界面立刻消失。 */
+    private void finish(Request q){
+        Save s=load();
+        if(s==null||!s.owner.equals(player.getUUID())||s.trial.seed!=q.seed()||!s.trial.done
+                ||!(s.trial.kind.equals("rune")||s.trial.kind.equals("gem"))||s.trial.failed){result("没有待结算的试炼");return;}
+        Trial t=s.trial;
+        if(!ready()||s.revision!=revision(false)){result("部件已变化，请重新开始");return;}
+        if(t.extra)cost(R.extra,t.extraGroups);
+        if(t.kind.equals("rune")&&!rune(t))return;
+        if(t.kind.equals("gem")&&!gem(t))return;
+        if(!enough())return;
+        store(null);
         apply(t,t.quality(R));
     }
     /** 嵌灵解纹「跳过」（docs/79）：不推理直接按 90% 契合镶嵌，仍消耗 1 颗宝石；失败/校验不过时保留存档与宝石。 */

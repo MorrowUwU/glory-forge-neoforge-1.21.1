@@ -103,6 +103,7 @@ public final class CraftScreen extends Screen {
     private String notice = "";                                 // 打磨/解纹完成后在页面内显示的结果提示
     private int gemScroll = 0;                                  // 解纹历史滚轮偏移（0=显示最新 5 条）
     private boolean gemSkipSent = false;                        // 跳过请求已发出，防双击
+    private boolean finishSent = false;                          // 完成结算请求已发出，防双击
     private static Quaternionf savedPolishRot = null;           // 进入/退出打磨试炼时保持预览视角
     private static float savedPolishZoom = 1f;
     private boolean foamDragging = false;
@@ -1292,6 +1293,35 @@ public final class CraftScreen extends Screen {
         gemSkipSent=true;
         CraftPacket.request(new Request("skip",v.kind(),v.part(),v.item(),0,0,0,0,0,0,t.seed,"",-1,.5f,.5f,1f));
     }
+    /** docs/80：解纹成功后的完成界面（不立刻退出），展示本次灵纹、次数、提示次数与契合度，点击完成后才结算。 */
+    private void gemDone(GuiGraphics g){
+        int len=Math.max(1,t.gemLen);
+        int tries=t.cipherAttempts();
+        int last=tries>0&&t.gemTries!=null&&tries<=t.gemTries.length?t.gemTries[tries-1]:Trial.cipherPack(t.gemCode);
+        float scale=t.gemScale();
+        int pct=Math.round(scale*100);
+        int left=x+24, ty=64, size=34, pitch=42;
+        text(g,24,32,"解纹成功",GOLD);
+        text(g,24,50,"本次灵纹",WHITE);
+        for(int i=0;i<len;i++)cipherTile(g,left+i*pitch,y+ty,size,Trial.cipherAt(last,i));
+        for(int p=0;p<len;p++)cipherPeg(g,left+26+p*12,y+ty+size+12,GOLD);
+        text(g,24,ty+size+34,"全对 "+len+" · 已猜 "+tries+" 次",WHITE);
+        text(g,24,ty+size+48,"使用提示 "+t.cipherHints()+" 次",t.cipherHints()>0?ACCENT:DIM);
+        int rx=266;
+        text(g,rx,30,"镶嵌结果",GOLD);
+        text(g,rx,52,"契合度 "+pct+"%",pct>=100?OK:GOLD);
+        text(g,rx,68,"宝石属性 ×"+String.format(Locale.ROOT,"%.2f",scale),WHITE);
+        text(g,rx,90,"0 提示解出可保持 100%",DIM);
+        text(g,rx,102,"每用 1 次提示 -3%",DIM);
+        text(g,rx,116,"确认后消耗 1 颗宝石并镶嵌",DIM);
+        button(g,60,252,340,"完成 · 镶嵌宝石",this::finishTrial);
+    }
+    /** 符文/解纹完成界面点「完成」：发 finish 请求，服务端此刻才扣材料/写成品并返回结果。 */
+    private void finishTrial(){
+        if(t==null||finishSent)return;
+        finishSent=true;
+        CraftPacket.request(new Request("finish",v.kind(),v.part(),v.item(),0,0,0,0,0,0,t.seed,"",-1,.5f,.5f,1f));
+    }
 
     private void polishTrial(GuiGraphics g){
         if(!previewLoaded||preview==null){preview=ClientWorkbenchUI.craftPartPreview(v.part());previewLoaded=true;}
@@ -1683,7 +1713,8 @@ public final class CraftScreen extends Screen {
     private void game(GuiGraphics g){
         if(polishTrialMode()){polishTrial(g);return;}
         int ms=elapsed();
-        if(t.done){center(g,runeTrialMode()?150:90,"等待校验…",GOLD);return;}
+        if(t.done&&t.kind.equals("gem")){gemDone(g);return;}
+        if(t.done&&!t.kind.equals("rune")){center(g,90,"等待校验…",GOLD);return;}
         switch(t.kind){
             case "gem" -> {gemTrial(g);return;}
             case "forge" -> {
@@ -1865,6 +1896,20 @@ public final class CraftScreen extends Screen {
                         g.fill(bx-rad,by-rad,bx+rad,by-rad+1,pac);g.fill(bx-rad,by+rad-1,bx+rad,by+rad,pac);
                         g.fill(bx-rad,by-rad,bx-rad+1,by+rad,pac);g.fill(bx+rad-1,by-rad,bx+rad,by+rad,pac);
                     }
+                }
+                // docs/80：收笔成功后先停留在完成界面（保留最终棋盘），等玩家点击「完成」再写铭文结算
+                if(t.done){
+                    int rx=x+266;
+                    int qp=Math.round(t.quality(r)*100);
+                    int carvedDone=t.carvedLength();
+                    text(g,rx,30,"收笔完成",GOLD);
+                    text(g,rx,50,"符眼 "+t.rows+" / "+t.rows+" 全部点亮",OK);
+                    text(g,rx,68,"铭纹 "+carvedDone+" 步 · 标准 "+t.par,carvedDone<=t.par?WHITE:GOLD);
+                    text(g,rx,88,"品质 "+qp+"%",qp>=Math.round(r.caps[Math.clamp(dd,0,2)]*100)?OK:GOLD);
+                    text(g,rx,112,"最终路线已保留在左侧棋盘",DIM);
+                    text(g,rx,126,"确认后写入铭文并消耗材料",DIM);
+                    button(g,60,276,340,"完成 · 收笔",this::finishTrial);
+                    return;
                 }
                 // 右侧信息栏（docs/74 精简；docs/76 随棋盘放大重排间距，底部留出反馈行）
                 int rx=x+266;
