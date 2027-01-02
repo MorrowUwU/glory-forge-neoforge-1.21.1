@@ -148,7 +148,7 @@ public final class Trial {
             Arrays.fill(gemGuess,-1);
             if(exact==gemLen){gemSolved=n+1;done=true;feedback="解纹成功 · 契合 "+Math.round(gemScale(cipherQuality())*100)+"%";}
             else if(n+1>=gemMaxTries){failed=true;done=true;feedback="解纹失败";}
-            else feedback="位置对 "+exact+" · 符号对 "+partial;
+            else feedback="全对 "+exact+" · 错位 "+partial;
         } else return false;
         steps++; time=ms; return true;
     }

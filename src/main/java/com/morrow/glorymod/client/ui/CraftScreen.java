@@ -1195,24 +1195,25 @@ public final class CraftScreen extends Screen {
     }
     private void gemTrial(GuiGraphics g){
         int len=Math.max(1,t.gemLen);
-        int left=x+18, top=y+30, rowH=28;
+        int size=24, pitch=28, rowH=30;
+        int left=x+20, top=y+26;
         int tries=t.cipherAttempts(), max=Math.max(1,t.gemMaxTries);
         for(int r=0;r<max;r++){
             int ry=top+r*rowH;
             boolean cur=r==tries && !t.done;
             if(cur){
-                g.fill(left-5,ry-3,left+len*26+10,ry+25,0x40FFD98A);
-                g.fill(left-5,ry-3,left+len*26+10,ry-2,GOLD);g.fill(left-5,ry+24,left+len*26+10,ry+25,GOLD);
-                g.fill(left-5,ry-3,left-4,ry+25,GOLD);g.fill(left+len*26+9,ry-3,left+len*26+10,ry+25,GOLD);
+                g.fill(left-5,ry-3,left+len*pitch+8,ry+size+3,0x40FFD98A);
+                g.fill(left-5,ry-3,left+len*pitch+8,ry-2,GOLD);g.fill(left-5,ry+size+2,left+len*pitch+8,ry+size+3,GOLD);
+                g.fill(left-5,ry-3,left-4,ry+size+3,GOLD);g.fill(left+len*pitch+7,ry-3,left+len*pitch+8,ry+size+3,GOLD);
             } else if(r>tries){
-                for(int i=0;i<len;i++)cipherTile(g,left+i*26,ry,22,-1);
+                for(int i=0;i<len;i++)cipherTile(g,left+i*pitch,ry,size,-1);
             }
             if(r<tries){
                 int packed=t.gemTries!=null&&r<t.gemTries.length?t.gemTries[r]:0;
-                for(int i=0;i<len;i++)cipherTile(g,left+i*26,ry,22,Trial.cipherAt(packed,i));
+                for(int i=0;i<len;i++)cipherTile(g,left+i*pitch,ry,size,Trial.cipherAt(packed,i));
                 int ex=t.gemExact!=null&&r<t.gemExact.length?t.gemExact[r]:0;
                 int pa=t.gemPartial!=null&&r<t.gemPartial.length?t.gemPartial[r]:0;
-                int bx=left+len*26+14, by=ry+4;
+                int bx=left+len*pitch+14, by=ry+5;
                 for(int p=0;p<4;p++){
                     int col=p<ex?GOLD:(p<ex+pa?CIPHER_SILVER:0xFF3A3026);
                     cipherPeg(g,bx+(p%2)*10,by+(p/2)*10,col);
@@ -1220,35 +1221,36 @@ public final class CraftScreen extends Screen {
             } else if(cur){
                 for(int i=0;i<len;i++){
                     int sym=t.gemGuess!=null&&i<t.gemGuess.length?t.gemGuess[i]:-1;
-                    cipherTile(g,left+i*26,ry,22,sym);
+                    cipherTile(g,left+i*pitch,ry,size,sym);
                 }
             }
         }
-        int rx=x+266;
-        text(g,rx,28,"嵌灵 · 解纹",GOLD);
-        text(g,rx,46,"按顺序猜出 "+len+" 枚灵纹",WHITE);
-        text(g,rx,59,"金点=位置对 · 银点=符号对",DIM);
-        text(g,rx,74,"已用 "+Math.min(tries,max)+" / "+max+" 次",tries>=max?DANGER:WHITE);
+        int rx=266; // 右侧面板：全部用面板内相对坐标交给 text/button（它们内部会再加 x/y）
+        text(g,rx,26,"嵌灵 · 解纹",GOLD);
+        text(g,rx,42,"猜出 "+len+" 位灵纹（5 选 1，可重复）",WHITE);
+        text(g,rx,56,"金点 = 位置与符号全对",GOLD);
+        text(g,rx,68,"银点 = 符号对但位置错",CIPHER_SILVER);
+        text(g,rx,84,"已用 "+Math.min(tries,max)+" / "+max+" 次",tries>=max?DANGER:WHITE);
         if(t.feedback!=null&&!t.feedback.isEmpty())
-            text(g,rx,88,font.plainSubstrByWidth(t.feedback,180),ACCENT);
-        text(g,rx,104,"选择灵纹（键盘 1~5）",DIM);
+            text(g,rx,98,font.plainSubstrByWidth(t.feedback,182),ACCENT);
+        text(g,rx,114,"选择灵纹（点击或按 1~5）",DIM);
         for(int i=0;i<Math.min(t.gemSymbols,CIPHER_COL.length);i++){
             final int sym=i;
-            int px=rx+i*34, py=116;
-            var h=new Hit(px,py,31,26,()->play(sym));hits.add(h);
+            int pgx=x+rx+i*34, pgy=y+126;
+            var h=new Hit(pgx,pgy,32,26,()->play(sym));hits.add(h);
             boolean over=h.contains(mx,my);
-            g.fill(px,py,px+31,py+26,over?BTN_LIT:BTN_LINE);
-            g.fill(px+1,py+1,px+30,py+25,over?BTN_HOVER:BTN);
-            cipherTile(g,px+5,py+2,22,i);
+            g.fill(pgx,pgy,pgx+32,pgy+26,over?BTN_LIT:BTN_LINE);
+            g.fill(pgx+1,pgy+1,pgx+31,pgy+25,over?BTN_HOVER:BTN);
+            cipherTile(g,pgx+4,pgy+1,24,sym);
         }
-        button(g,rx,146,84,"退格",()->play(Trial.CIPHER_BACK));
-        button(g,rx+90,146,84,"清空",()->play(Trial.CIPHER_CLEAR));
-        button(g,rx,168,174,"提交解纹  /  Enter",()->play(Trial.CIPHER_SUBMIT));
+        button(g,rx,160,86,"退格",()->play(Trial.CIPHER_BACK));
+        button(g,rx+92,160,90,"清空",()->play(Trial.CIPHER_CLEAR));
+        button(g,rx,184,182,"提交解纹  /  Enter",()->play(Trial.CIPHER_SUBMIT));
         float nextQ=1f-0.05f*Math.max(0,tries);
-        text(g,rx,194,"下次解出契合 "+Math.round(Trial.gemScale(Math.max(0.70f,nextQ))*100)+"%",ACCENT);
-        text(g,rx,208,"次数越少，契合度越高",DIM);
-        text(g,rx,220,"失败不消耗宝石，可重新挑战",DIM);
-        text(g,rx,236,"Backspace 退格 · C 清空",DIM);
+        text(g,rx,208,"下次解出契合 "+Math.round(Trial.gemScale(Math.max(0.70f,nextQ))*100)+"%",ACCENT);
+        text(g,rx,222,"次数越少，契合度越高",DIM);
+        text(g,rx,234,"失败不消耗宝石，可重新挑战",DIM);
+        text(g,rx,246,"Backspace 退格 · C 清空",DIM);
     }
 
     private void polishTrial(GuiGraphics g){
