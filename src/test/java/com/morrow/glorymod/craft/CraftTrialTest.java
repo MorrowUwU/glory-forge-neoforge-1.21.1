@@ -837,8 +837,8 @@ class CraftTrialTest {
         assertNull(gem.grid, "gem no longer builds a carve board");
         assertEquals(4, gem.gemLen, "cipher length is 4");
         assertEquals(5, gem.gemSymbols, "five rune symbols");
-        assertEquals(10, gem.gemMaxTries, "ten attempts");
         assertEquals(4, gem.gemCode.length, "secret code generated");
+        assertEquals(0, gem.gemRevealMask, "no hint locks at start");
         assertEquals(4, gem.gemGuess.length, "guess row allocated");
         assertFalse(gem.accept(99, 100, r), "unknown cipher key rejected");
         assertTrue(gem.accept(0, 100, r), "symbol key fills the first slot");
@@ -892,7 +892,7 @@ class CraftTrialTest {
         check(t.accept(Trial.CIPHER_SUBMIT, 180, r), "incomplete submit handled");
         assertEquals(0, t.cipherAttempts(), "incomplete guess is not recorded");
         check(t.feedback.contains("填满"), "feedback asks for a full guess: " + t.feedback);
-        // 0,1,0,0 vs 密码 0,0,1,2 → 位置对 1、符号对 2（重复符号按最小频次计数）
+        // 0,1,0,0 vs 密码 0,0,1,2 → 全对 1、错位 2（重复符号按最小频次计数）
         check(cipherGuess(t, r, 0, 1, 0, 0), "complete guess submitted");
         assertEquals(1, t.cipherAttempts(), "one attempt recorded");
         assertEquals(1, t.gemExact[0], "exact count");
@@ -901,35 +901,95 @@ class CraftTrialTest {
         assertEquals(1, Trial.cipherAt(t.gemTries[0], 1), "history decodes slot 1");
         assertEquals(-1, t.gemGuess[0], "guess row cleared after submit");
         check(!t.done && !t.failed, "not solved yet");
-        // 直接解出：第 2 次
+        // 重复猜同一组：不记录、不报错，仅给提示
+        int ms = t.time + 50;
+        check(cipherGuess(t, r, 0, 1, 0, 0), "duplicate guess accepted as a key");
+        assertEquals(1, t.cipherAttempts(), "duplicate guess is not appended to history");
+        check(t.feedback.contains("已经猜过"), "duplicate feedback: " + t.feedback);
+        // 回填历史第 1 次猜测
+        check(t.accept(Trial.CIPHER_CLEAR, t.time + 30, r), "clear before recall");
+        check(t.accept(Trial.CIPHER_RECALL_BASE + 0, t.time + 50, r), "recall history row 0");
+        assertEquals(0, t.gemGuess[0], "recall restores slot 0");
+        assertEquals(1, t.gemGuess[1], "recall restores slot 1");
+        // 直接解出：第 2 次有效猜测（不限次数；无提示仍然 100%）
+        check(t.accept(Trial.CIPHER_CLEAR, t.time + 30, r), "clear board");
         check(cipherGuess(t, r, 0, 0, 1, 2), "correct guess accepted");
-        check(t.done && !t.failed && t.gemSolved == 2, "solved on the second attempt");
-        assertEquals(1f - 0.30f / 9f, t.quality(r), 1e-4, "second-attempt quality drops one step (1 - 0.30/9)");
-        assertEquals(0.80f + 0.20f * (1f - 0.30f / 9f), Trial.gemScale(t.quality(r)), 1e-4f, "gem scale follows the new quality step");
+        check(t.done && !t.failed && t.gemSolved == 2, "solved on the second valid attempt");
+        assertEquals(2, t.cipherAttempts(), "history has two valid guesses");
+        assertEquals(1.0f, t.quality(r), 1e-5, "no hints keeps full 100% quality regardless of attempts");
+        assertEquals(1.0f, t.gemScale(), 1e-5f, "gem scale stays 1.0 with no hints");
         assertFalse(t.accept(0, t.time + 100, r), "no input after completion");
     }
 
     @Test
-    void gemCipherFailsAfterMaxTriesAndQualityTracksAttempts() {
+    void gemCipherUnlimitedAttemptsAndSkipScale() {
         Rules r = new Rules();
         Trial t = new Trial("gem", "blade", "minecraft:quartz", 0, 0, 0, 11L, 1, 1, false, r);
         t.gemCode = new int[]{4, 4, 4, 4};
-        int[] wrong = {0, 1, 2, 3};
-        for (int i = 0; i < t.gemMaxTries; i++) {
-            check(cipherGuess(t, r, wrong), "wrong guess " + (i + 1) + " accepted");
-            assertEquals(i + 1, t.cipherAttempts(), "attempt count increments");
+        // 15 次互不相同的错误猜测：不再有次数上限，也不会失败
+        for (int n = 0; n < 15; n++) {
+            int v = n;
+            int[] g = new int[4];
+            for (int i = 3; i >= 0; i--) { g[i] = v % 5; v /= 5; }
+            check(cipherGuess(t, r, g), "distinct wrong guess " + (n + 1) + " accepted");
         }
-        check(t.done && t.failed && t.gemSolved == 0, "using up all ten attempts fails the trial");
-        assertEquals(0.70f, t.quality(r), 1e-5, "failed/10-attempt floor quality = 0.70");
-        assertEquals(0.94f, Trial.gemScale(t.quality(r)), 1e-5f, "gem scale at 0.70 = 0.94");
-        assertFalse(t.accept(Trial.CIPHER_SUBMIT, t.time + 100, r), "no input after failure");
+        assertEquals(15, t.cipherAttempts(), "all distinct wrong guesses recorded");
+        check(!t.done && !t.failed, "unlimited attempts: never fails");
+        assertEquals(1.0f, t.quality(r), 1e-5, "attempt count alone does not lower quality");
+        check(cipherGuess(t, r, 4, 4, 4, 4), "eventual correct guess");
+        check(t.done && t.gemSolved == 16, "solved on attempt 16");
+        assertEquals(1.0f, t.gemScale(), 1e-5f, "solving without hints is still 100%");
+        // 契合度表：0/1/2/3/4 次提示 = 100/97/94/91/90%；跳过 90%
+        assertEquals(1.00f, Trial.gemScaleForHints(0), 1e-6);
+        assertEquals(0.97f, Trial.gemScaleForHints(1), 1e-6);
+        assertEquals(0.94f, Trial.gemScaleForHints(2), 1e-6);
+        assertEquals(0.91f, Trial.gemScaleForHints(3), 1e-6);
+        assertEquals(0.90f, Trial.gemScaleForHints(4), 1e-6);
+        assertEquals(0.90f, Trial.gemScaleForHints(9), 1e-6);
+        assertEquals(0.90f, Trial.GEM_SKIP_SCALE, 1e-6);
+    }
 
-        Trial one = new Trial("gem", "blade", "minecraft:quartz", 0, 0, 0, 13L, 1, 1, false, r);
-        one.gemCode = new int[]{1, 2, 3, 4};
-        check(cipherGuess(one, r, 1, 2, 3, 4), "first-try solve");
-        check(one.done && !one.failed && one.gemSolved == 1, "solved in one attempt");
-        assertEquals(1.0f, one.quality(r), 1e-5, "first-try quality = 1.0");
-        assertEquals(1.0f, Trial.gemScale(one.quality(r)), 1e-5f, "perfect cipher keeps full gem attributes");
+    @Test
+    void gemCipherHintsFixLeftmostSlotAndLockIt() {
+        Rules r = new Rules();
+        Trial t = new Trial("gem", "blade", "minecraft:quartz", 0, 0, 0, 17L, 1, 1, false, r);
+        t.gemCode = new int[]{1, 2, 3, 4};
+        check(t.accept(Trial.CIPHER_HINT, 100, r), "hint accepted");
+        assertEquals(1, t.cipherHints(), "one hint used");
+        assertTrue(t.cipherFixed(0), "first slot is fixed");
+        assertEquals(1, t.gemGuess[0], "fixed slot shows the correct symbol");
+        check(t.feedback.contains("第 1 位") && t.feedback.contains("金"), "hint feedback names position and symbol: " + t.feedback);
+        check(t.feedback.contains("97%"), "hint feedback shows current fit 97%: " + t.feedback);
+        assertEquals(0.97f, t.quality(r), 1e-5, "one hint = 97% quality");
+        // 固定位不可被 符号/退格/清空 改动
+        check(t.accept(0, 120, r), "fill second slot");
+        assertEquals(1, t.gemGuess[0], "fixed slot stays");
+        assertEquals(0, t.gemGuess[1], "second slot filled");
+        check(t.accept(Trial.CIPHER_BACK, 140, r), "backspace");
+        assertEquals(1, t.gemGuess[0], "backspace never removes a fixed slot");
+        assertEquals(-1, t.gemGuess[1], "backspace removes the last unfixed slot");
+        check(t.accept(Trial.CIPHER_CLEAR, 160, r), "clear");
+        assertEquals(1, t.gemGuess[0], "clear keeps fixed slot");
+        assertEquals(-1, t.gemGuess[1], "clear removes unfixed slots");
+        // 第二次提示固定第 2 位
+        check(t.accept(Trial.CIPHER_HINT, 180, r), "second hint accepted");
+        assertTrue(t.cipherFixed(1), "second slot fixed");
+        assertEquals(2, t.gemGuess[1], "second fixed slot shows code");
+        assertEquals(0.94f, t.quality(r), 1e-5, "two hints = 94% quality");
+        // 再提示两次 → 全部固定；直接提交必过，契合 90%
+        check(t.accept(Trial.CIPHER_HINT, 200, r), "third hint accepted");
+        check(t.accept(Trial.CIPHER_HINT, 220, r), "fourth hint accepted");
+        assertEquals(4, t.cipherHints(), "all four hints used");
+        check(t.accept(Trial.CIPHER_SUBMIT, 240, r), "submit with all slots fixed");
+        check(t.done && !t.failed, "four fixed slots submit solves the cipher");
+        assertEquals(0.90f, t.quality(r), 1e-5, "four hints = 90% quality");
+        // 提示用尽后再按只提示，不改变状态
+        Trial full = new Trial("gem", "blade", "minecraft:quartz", 0, 0, 0, 19L, 1, 1, false, r);
+        full.gemCode = new int[]{0, 1, 2, 3};
+        for (int i = 0; i < 4; i++) check(full.accept(Trial.CIPHER_HINT, 100 + i * 20, r), "hint " + (i + 1));
+        check(full.accept(Trial.CIPHER_HINT, 200, r), "extra hint accepted as no-op");
+        assertEquals(4, full.cipherHints(), "hint count capped at four");
+        check(full.feedback.contains("已全部固定"), "extra hint explains cap: " + full.feedback);
     }
 
     @Test

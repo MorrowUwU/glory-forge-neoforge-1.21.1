@@ -100,7 +100,9 @@ public final class CraftScreen extends Screen {
     private int polishDir = 0;                                  // 当前选择的打磨方向（PolishState.DIR_*）
     private int polishTool = 0;                                 // 当前选中的打磨工序工具（PolishTools 索引）
     private boolean usePowder = false;                          // 本次打磨是否投入抛光粉（提升随机品质均值）
-    private String notice = "";                                 // 打磨完成后在页面内显示的结果提示
+    private String notice = "";                                 // 打磨/解纹完成后在页面内显示的结果提示
+    private int gemScroll = 0;                                  // 解纹历史滚轮偏移（0=显示最新 5 条）
+    private boolean gemSkipSent = false;                        // 跳过请求已发出，防双击
     private static Quaternionf savedPolishRot = null;           // 进入/退出打磨试炼时保持预览视角
     private static float savedPolishZoom = 1f;
     private boolean foamDragging = false;
@@ -270,6 +272,7 @@ public final class CraftScreen extends Screen {
                 if(key==259||key==261){play(Trial.CIPHER_BACK);return true;} // Backspace / Delete 退格
                 if(key==257||key==335){play(Trial.CIPHER_SUBMIT);return true;} // Enter 提交
                 if(key==67){play(Trial.CIPHER_CLEAR);return true;} // C 清空
+                if(key==72){play(Trial.CIPHER_HINT);return true;} // H 提示固定一位
             }
             if(t.kind.equals("rune")){
                 if(key==90||key==259){ // Z / Backspace：退一步（擦掉最后一格；免费不限次）
@@ -405,6 +408,11 @@ public final class CraftScreen extends Screen {
         return was || super.mouseReleased(a,b,button);
     }
     @Override public boolean mouseScrolled(double a,double b,double dx,double dy){
+        if(gemTrialMode()&&t!=null&&!t.done){
+            int maxScroll=Math.max(0,t.cipherAttempts()-GEM_HIST_ROWS);
+            gemScroll=Math.max(0,Math.min(maxScroll,gemScroll+(int)dy));
+            return true;
+        }
         if((editorMode()||polishTrialMode()) && inPreview(a,b)){
             // 预览区滚轮：放大/缩小部件与铭文查看细节（0.6×~4×）
             previewZoom=clamp(previewZoom*(float)Math.pow(1.15,clamp((float)dy,-3f,3f)),0.6f,4f);
@@ -1175,7 +1183,9 @@ public final class CraftScreen extends Screen {
         }
     }
 
-    /** 嵌灵解纹（docs/79）：左侧 7 行猜测历史（灵纹块 + 金/银反馈点），右侧灵纹面板与退格/清空/提交。 */
+    /** 解纹历史可视行数（不限次数后改为滚动窗口）。 */
+    private static final int GEM_HIST_ROWS=5;
+    /** 嵌灵解纹（docs/79 改版）：左侧可滚动历史（5 行/滚轮/点击回填）+ 当前输入行；右侧灵纹面板、退格/清空/提示/提交/退出/跳过。 */
     private void cipherTile(GuiGraphics g,int px,int py,int size,int sym){
         if(sym<0||sym>=CIPHER_COL.length){
             g.fill(px,py,px+size,py+size,INPUT);
@@ -1189,70 +1199,98 @@ public final class CraftScreen extends Screen {
         g.fill(px+3,py+size-4,px+size-3,py+size-3,0x33000000);
         runeDigit(g,sym+1,px+size/2,py+size/2,Math.max(1,(size-4)/7),0xFF2A1C10);
     }
+    private void cipherTileFixed(GuiGraphics g,int px,int py,int size,int sym){
+        cipherTile(g,px,py,size,sym);
+        // 提示固定的位：金色外框 + 右上角小锁点，明确不可修改
+        g.fill(px-2,py-2,px+size+2,py-1,GOLD);g.fill(px-2,py+size+1,px+size+2,py+size+2,GOLD);
+        g.fill(px-2,py-2,px-1,py+size+2,GOLD);g.fill(px+size+1,py-2,px+size+2,py+size+2,GOLD);
+        g.fill(px+size-6,py+2,px+size-2,py+6,0xFF140E09);
+        g.fill(px+size-5,py+3,px+size-3,py+5,GOLD);
+    }
     private void cipherPeg(GuiGraphics g,int px,int py,int col){
         g.fill(px,py,px+7,py+7,0xFF140E09);
         g.fill(px+1,py+1,px+6,py+6,col);
     }
     private void gemTrial(GuiGraphics g){
         int len=Math.max(1,t.gemLen);
-        int tries=t.cipherAttempts(), max=Math.max(1,t.gemMaxTries);
-        // 10 行猜测历史：压缩到 25px 行高、20px 方块，仍落在 242px 可绘区（y+24..y+274）内
-        int rowH=max>8?25:30;
-        int size=rowH-5, pitch=size+4;
-        int left=x+20, top=y+24;
-        for(int r=0;r<max;r++){
+        int tries=t.cipherAttempts(), hints=t.cipherHints();
+        int size=24, pitch=28, rowH=30;
+        int left=x+20, top=y+42;
+        int maxScroll=Math.max(0,tries-GEM_HIST_ROWS);
+        if(gemScroll>maxScroll)gemScroll=maxScroll;
+        int end=tries-gemScroll, start=Math.max(0,end-GEM_HIST_ROWS);
+        text(g,20,26,"猜测记录 · 共 "+tries+" 次",GOLD);
+        if(maxScroll>0)text(g,168,26,"滚轮翻页",DIM);
+        for(int r=0;r<GEM_HIST_ROWS;r++){
+            int idx=start+r;
             int ry=top+r*rowH;
-            boolean cur=r==tries && !t.done;
-            if(cur){
-                g.fill(left-5,ry-2,left+len*pitch+8,ry+size+2,0x40FFD98A);
-                g.fill(left-5,ry-2,left+len*pitch+8,ry-1,GOLD);g.fill(left-5,ry+size+1,left+len*pitch+8,ry+size+2,GOLD);
-                g.fill(left-5,ry-2,left-4,ry+size+2,GOLD);g.fill(left+len*pitch+7,ry-2,left+len*pitch+8,ry+size+2,GOLD);
-            } else if(r>tries){
-                for(int i=0;i<len;i++)cipherTile(g,left+i*pitch,ry,size,-1);
-            }
-            if(r<tries){
-                int packed=t.gemTries!=null&&r<t.gemTries.length?t.gemTries[r]:0;
+            if(idx<end){
+                int packed=t.gemTries[idx];
                 for(int i=0;i<len;i++)cipherTile(g,left+i*pitch,ry,size,Trial.cipherAt(packed,i));
-                int ex=t.gemExact!=null&&r<t.gemExact.length?t.gemExact[r]:0;
-                int pa=t.gemPartial!=null&&r<t.gemPartial.length?t.gemPartial[r]:0;
-                int bx=left+len*pitch+12, by=ry+Math.max(1,(size-17)/2);
+                int ex=idx<t.gemExact.length?t.gemExact[idx]:0;
+                int pa=idx<t.gemPartial.length?t.gemPartial[idx]:0;
+                int bx=left+len*pitch+12, by=ry+3;
                 for(int p=0;p<4;p++){
                     int col=p<ex?GOLD:(p<ex+pa?CIPHER_SILVER:0xFF3A3026);
                     cipherPeg(g,bx+(p%2)*10,by+(p/2)*10,col);
                 }
-            } else if(cur){
-                for(int i=0;i<len;i++){
-                    int sym=t.gemGuess!=null&&i<t.gemGuess.length?t.gemGuess[i]:-1;
-                    cipherTile(g,left+i*pitch,ry,size,sym);
+                final int recall=idx;
+                var h=new Hit(left-4,ry-2,left+len*pitch+32,size+4,()->play(Trial.CIPHER_RECALL_BASE+recall));hits.add(h);
+                if(h.contains(mx,my)){
+                    g.fill(left-4,ry-2,left+len*pitch+8,ry-1,GOLD);
+                    g.fill(left-4,ry+size+1,left+len*pitch+8,ry+size+2,GOLD);
                 }
+            } else {
+                for(int i=0;i<len;i++)cipherTile(g,left+i*pitch,ry,size,-1);
             }
         }
-        int rx=266; // 右侧面板：全部用面板内相对坐标交给 text/button（它们内部会再加 x/y）
+        // 当前输入行（固定位金框锁定，不可修改）
+        text(g,20,198,"当前输入（金框=提示固定）",WHITE);
+        int cy=y+210;
+        g.fill(left-5,cy-3,left+len*pitch+8,cy+size+3,0x40FFD98A);
+        g.fill(left-5,cy-3,left+len*pitch+8,cy-2,GOLD);g.fill(left-5,cy+size+2,left+len*pitch+8,cy+size+3,GOLD);
+        g.fill(left-5,cy-3,left-4,cy+size+3,GOLD);g.fill(left+len*pitch+7,cy-3,left+len*pitch+8,cy+size+3,GOLD);
+        for(int i=0;i<len;i++){
+            int sym=t.gemGuess!=null&&i<t.gemGuess.length?t.gemGuess[i]:-1;
+            if(t.cipherFixed(i))cipherTileFixed(g,left+i*pitch,cy,size,sym);
+            else cipherTile(g,left+i*pitch,cy,size,sym);
+        }
+        text(g,20,264,"点击历史行回填 · 滚轮翻看历史",DIM);
+
+        int rx=266; // 右侧面板：用相对坐标交给 text/button（内部会再加 x/y）
         text(g,rx,26,"嵌灵 · 解纹",GOLD);
-        text(g,rx,42,"猜出 "+len+" 位灵纹（5 选 1，可重复）",WHITE);
-        text(g,rx,56,"金点 = 位置与符号全对",GOLD);
-        text(g,rx,68,"银点 = 符号对但位置错",CIPHER_SILVER);
-        text(g,rx,84,"已用 "+Math.min(tries,max)+" / "+max+" 次",tries>=max?DANGER:WHITE);
+        text(g,rx,42,"猜出 4 位灵纹（5 选 1，可重复）",WHITE);
+        text(g,rx,55,"金点=全对 · 银点=错位",DIM);
+        int fitPct=Math.round(t.gemScale()*100);
+        text(g,rx,70,"已猜 "+tries+" 次 · 契合 "+fitPct+"%",fitPct>=100?OK:GOLD);
         if(t.feedback!=null&&!t.feedback.isEmpty())
-            text(g,rx,98,font.plainSubstrByWidth(t.feedback,182),ACCENT);
-        text(g,rx,114,"选择灵纹（点击或按 1~5）",DIM);
+            text(g,rx,84,font.plainSubstrByWidth(t.feedback,182),t.feedback.contains("只差")?GOLD:ACCENT);
+        text(g,rx,100,"选择灵纹（点击或按 1~5）",DIM);
         for(int i=0;i<Math.min(t.gemSymbols,CIPHER_COL.length);i++){
             final int sym=i;
-            int pgx=x+rx+i*34, pgy=y+126;
+            int pgx=x+rx+i*34, pgy=y+110;
             var h=new Hit(pgx,pgy,32,26,()->play(sym));hits.add(h);
             boolean over=h.contains(mx,my);
             g.fill(pgx,pgy,pgx+32,pgy+26,over?BTN_LIT:BTN_LINE);
             g.fill(pgx+1,pgy+1,pgx+31,pgy+25,over?BTN_HOVER:BTN);
             cipherTile(g,pgx+4,pgy+1,24,sym);
         }
-        button(g,rx,160,86,"退格",()->play(Trial.CIPHER_BACK));
-        button(g,rx+92,160,90,"清空",()->play(Trial.CIPHER_CLEAR));
-        button(g,rx,184,182,"提交解纹  /  Enter",()->play(Trial.CIPHER_SUBMIT));
-        float nextQ=t.cipherQualityAt(tries+1);
-        text(g,rx,208,"下次解出契合 "+Math.round(Trial.gemScale(nextQ)*100)+"%",ACCENT);
-        text(g,rx,222,"次数越少，契合度越高",DIM);
-        text(g,rx,234,"失败不消耗宝石，可重新挑战",DIM);
-        text(g,rx,246,"Backspace 退格 · C 清空",DIM);
+        button(g,rx,144,58,"退格",()->play(Trial.CIPHER_BACK));
+        button(g,rx+62,144,58,"清空",()->play(Trial.CIPHER_CLEAR));
+        button(g,rx+124,144,58,"提示 "+(len-hints),()->play(Trial.CIPHER_HINT));
+        button(g,rx,166,182,"提交解纹  /  Enter",()->play(Trial.CIPHER_SUBMIT));
+        button(g,rx,190,56,"退出",this::reset);
+        button(g,rx+62,190,120,"跳过 · 契合 90%",this::skipGem);
+        text(g,rx,216,"每用 1 次提示 -3%，最低 90%",DIM);
+        text(g,rx,228,"跳过解纹 = 契合 90%",DIM);
+        text(g,rx,240,"0 提示解出 = 契合 100%",DIM);
+        text(g,rx,252,"H 提示 · Backspace 退格",DIM);
+    }
+    /** 解纹跳过：服务端直接按 90% 契合镶嵌并扣 1 颗宝石。 */
+    private void skipGem(){
+        if(t==null||gemSkipSent)return;
+        gemSkipSent=true;
+        CraftPacket.request(new Request("skip",v.kind(),v.part(),v.item(),0,0,0,0,0,0,t.seed,"",-1,.5f,.5f,1f));
     }
 
     private void polishTrial(GuiGraphics g){

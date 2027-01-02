@@ -18,11 +18,14 @@ public final class Trial {
     public float size=1f;
     /** 玩家在宝石编辑页选择的形状（模型名）；空则按该宝石类型默认样式。 */
     public String model="";
-    /** 宝石·嵌灵解纹（docs/79）：4 位灵纹密码（符号 0..gemSymbols-1），最多 gemMaxTries 次提交；记录每次猜测与反馈供两端绘制/存档恢复。 */
-    public int gemLen=4, gemSymbols=5, gemMaxTries=10, gemSolved;
+    /** 宝石·嵌灵解纹（docs/79；2027-01-02 改版）：4 位灵纹密码（符号 0..gemSymbols-1）、**不限猜测次数**；
+     *  gemRevealMask 记录已由提示固定的位（bit i=1），gemTries/gemExact/gemPartial 记录每次有效猜测与金/银点供两端绘制/存档恢复。 */
+    public int gemLen=4, gemSymbols=5, gemSolved, gemRevealMask;
     public int[] gemCode=new int[0], gemGuess=new int[0], gemTries=new int[0], gemExact=new int[0], gemPartial=new int[0];
-    /** 解纹用尽次数仍未解出（Trial.done=true 且 failed=true；服务端不镶嵌、不消耗宝石）。 */
+    /** 旧版「次数用尽失败」兼容字段（新版不限次数不再置 true）。 */
     public boolean failed;
+    /** 本次镶嵌是否由「跳过」按钮直接结算（结果文案显示「已跳过解纹」；契合固定 90%）。 */
+    public boolean gemSkipped;
     /** 打磨交互（docs/54-A2-v3）：polishMode 0=首次清瑕(免费) 1=提升打磨；pKind/pStage 与本次 session 的光点一一对应；
      *  polishPhase 0=修瑕疵 1=上油 2=擦亮 3=完成；oil/wipe 为对应阶段已完成次数。 */
     public int polishMode, polishPhase, oil, wipe;
@@ -84,7 +87,7 @@ public final class Trial {
     // ---------- 宝石 · 嵌灵解纹（docs/79：Mastermind 式 4 位灵纹推断小游戏） ----------
     /** 初始化解纹密码：4 位、5 种符号（可重复，排除全同）；用 splitmix64 从种子派生，避免相邻种子相关。 */
     private void initGemCipher(){
-        gemLen=4; gemSymbols=5; gemMaxTries=10; gemSolved=0; failed=false;
+        gemLen=4; gemSymbols=5; gemSolved=0; gemRevealMask=0; failed=false; gemSkipped=false;
         gemGuess=new int[gemLen]; Arrays.fill(gemGuess,-1);
         gemTries=new int[0]; gemExact=new int[0]; gemPartial=new int[0];
         long z=seed+0x434950484552L;
@@ -103,8 +106,12 @@ public final class Trial {
             if(!allSame||attempt==63){gemCode=c;break;}
         }
     }
-    /** 已提交的猜测次数（解纹历史长度）。 */
+    /** 已提交的有效猜测次数（重复猜测不计入历史）。 */
     public int cipherAttempts(){return gemExact==null?0:gemExact.length;}
+    /** 已使用提示次数（固定位数）。 */
+    public int cipherHints(){return Integer.bitCount(gemRevealMask);}
+    /** 第 i 位是否已被提示固定。 */
+    public boolean cipherFixed(int i){return i>=0&&i<gemLen&&(gemRevealMask&(1<<i))!=0;}
     /** 把一次猜测（每格 3 bit）打包成 int，供历史存档与绘制。 */
     public static int cipherPack(int[] g){
         int v=0;
@@ -113,30 +120,48 @@ public final class Trial {
     }
     /** 从打包值取出第 i 格符号。 */
     public static int cipherAt(int packed,int i){return (packed>>(i*3))&7;}
-    /** 解纹次数对应的契合度：1 次=1.00，随次数线性下降到用尽次数（gemMaxTries）=0.70（10 次时每多 1 次约 -3.3%）。 */
-    public float cipherQualityAt(int attempts){
-        if(attempts<=0)return 0.70f;
-        float step=0.30f/Math.max(1,gemMaxTries-1);
-        return Math.max(0.70f,1f-step*Math.max(0,attempts-1));
+    /** 契合度（=宝石属性倍率）：0 次提示 100%，每多 1 次提示 -3%（97/94/91），4 次及跳过 90%。 */
+    public static float gemScaleForHints(int hints){
+        return Math.max(0.90f,1f-0.03f*Math.max(0,hints));
     }
-    public float cipherQuality(){return cipherQualityAt(cipherAttempts());}
-    /** 宝石属性倍率：契合度 q∈[0.70,1.00] → 0.94~1.00（docs/79）。 */
-    public static float gemScale(float q){return 0.80f+0.20f*Math.max(0f,Math.min(1f,q));}
-    /** 解纹输入：0..gemSymbols-1 填入下一个空位；CIPHER_BACK 退格；CIPHER_CLEAR 清空；CIPHER_SUBMIT 提交并记录金/银点反馈。 */
+    public float gemScale(){return gemScaleForHints(cipherHints());}
+    public float cipherQuality(){return gemScale();}
+    /** 解纹输入：0..gemSymbols-1 填未固定的下一个空位（固定位不可改）；CIPHER_BACK/CLEAR 只作用于未固定位；
+     *  CIPHER_HINT 固定最左未定位（最多 4 次）；CIPHER_SUBMIT 提交并记录金/银点（重复猜测不记录）；CIPHER_RECALL_BASE+i 回填历史。 */
     private boolean acceptCipher(int key,int ms){
-        if(failed||gemSolved>0)return false;
+        if(done||gemSolved>0)return false;
+        if(key>=CIPHER_RECALL_BASE){
+            int idx=key-CIPHER_RECALL_BASE;
+            if(idx<0||idx>=cipherAttempts())return false;
+            int packed=gemTries[idx];
+            for(int i=0;i<gemLen;i++)if(!cipherFixed(i))gemGuess[i]=cipherAt(packed,i);
+            feedback="已回填第 "+(idx+1)+" 次猜测";
+            steps++; time=ms; return true;
+        }
         if(key>=0&&key<gemSymbols){
-            int slot=-1; for(int i=0;i<gemLen;i++)if(gemGuess[i]<0){slot=i;break;}
-            if(slot<0)feedback="已填满 "+gemLen+" 枚灵纹";
+            int slot=-1; for(int i=0;i<gemLen;i++)if(!cipherFixed(i)&&gemGuess[i]<0){slot=i;break;}
+            if(slot<0)feedback="没有可填的位置（已填满或已固定）";
             else {gemGuess[slot]=key; feedback="";}
         } else if(key==CIPHER_BACK){
-            int slot=-1; for(int i=gemLen-1;i>=0;i--)if(gemGuess[i]>=0){slot=i;break;}
+            int slot=-1; for(int i=gemLen-1;i>=0;i--)if(!cipherFixed(i)&&gemGuess[i]>=0){slot=i;break;}
             if(slot>=0)gemGuess[slot]=-1;
             feedback="退格";
         } else if(key==CIPHER_CLEAR){
-            Arrays.fill(gemGuess,-1); feedback="已清空";
+            for(int i=0;i<gemLen;i++)if(!cipherFixed(i))gemGuess[i]=-1;
+            feedback="已清空未固定位";
+        } else if(key==CIPHER_HINT){
+            int pos=-1; for(int i=0;i<gemLen;i++)if(!cipherFixed(i)){pos=i;break;}
+            if(pos<0){feedback="已全部固定";}
+            else{
+                gemRevealMask|=1<<pos; gemGuess[pos]=gemCode[pos];
+                int sym=gemCode[pos];
+                String nm=sym>=0&&sym<CIPHER_NAMES.length?CIPHER_NAMES[sym]:String.valueOf(sym+1);
+                feedback="提示：第 "+(pos+1)+" 位固定为「"+nm+"」 · 当前契合 "+Math.round(gemScale()*100)+"%";
+            }
         } else if(key==CIPHER_SUBMIT){
-            for(int i=0;i<gemLen;i++)if(gemGuess[i]<0){feedback="请先填满 "+gemLen+" 枚灵纹";return true;}
+            for(int i=0;i<gemLen;i++)if(gemGuess[i]<0){feedback="请先填满 "+gemLen+" 枚灵纹";steps++;time=ms;return true;}
+            int packed=cipherPack(gemGuess);
+            for(int i=0;i<cipherAttempts();i++)if(gemTries[i]==packed){feedback="这组灵纹已经猜过了（重复提交不记录）";steps++;time=ms;return true;}
             int[] code=gemCode.clone(), guess=gemGuess.clone();
             int exact=0;
             for(int i=0;i<gemLen;i++)if(guess[i]==code[i]){exact++;code[i]=-1;guess[i]=-1;}
@@ -144,13 +169,12 @@ public final class Trial {
             for(int i=0;i<gemLen;i++){if(code[i]>=0)fc[code[i]]++; if(guess[i]>=0)fg[guess[i]]++;}
             int partial=0; for(int s=0;s<gemSymbols;s++)partial+=Math.min(fc[s],fg[s]);
             int n=cipherAttempts();
-            gemTries=Arrays.copyOf(gemTries,n+1); gemTries[n]=cipherPack(gemGuess);
+            gemTries=Arrays.copyOf(gemTries,n+1); gemTries[n]=packed;
             gemExact=Arrays.copyOf(gemExact,n+1); gemExact[n]=exact;
             gemPartial=Arrays.copyOf(gemPartial,n+1); gemPartial[n]=partial;
-            Arrays.fill(gemGuess,-1);
-            if(exact==gemLen){gemSolved=n+1;done=true;feedback="解纹成功 · 契合 "+Math.round(gemScale(cipherQuality())*100)+"%";}
-            else if(n+1>=gemMaxTries){failed=true;done=true;feedback="解纹失败";}
-            else feedback="全对 "+exact+" · 错位 "+partial;
+            for(int i=0;i<gemLen;i++)gemGuess[i]=cipherFixed(i)?gemCode[i]:-1;
+            if(exact==gemLen){gemSolved=n+1;done=true;feedback="解纹成功 · 契合 "+Math.round(gemScale()*100)+"%";}
+            else feedback="全对 "+exact+" · 错位 "+partial+(exact==gemLen-1?" · 只差 1 位":"");
         } else return false;
         steps++; time=ms; return true;
     }
@@ -175,8 +199,13 @@ public final class Trial {
     public static final int KEY_UNDO=4;
     /** 重刻键（Trial.accept 的 key=KEY_RESTART）：清空整条灵纹、回到入口重新下笔（v4 起免费不限次，不计入铭纹长度）。 */
     public static final int KEY_RESTART=5;
-    /** 嵌灵解纹（docs/79）按键：0..gemSymbols-1 = 选择灵纹符号；CIPHER_SUBMIT 提交猜测，CIPHER_BACK 退格，CIPHER_CLEAR 清空。 */
-    public static final int CIPHER_SUBMIT=5, CIPHER_BACK=6, CIPHER_CLEAR=7;
+    /** 嵌灵解纹（docs/79）按键：0..gemSymbols-1 = 选择灵纹符号；CIPHER_SUBMIT 提交，CIPHER_BACK 退格，CIPHER_CLEAR 清空，
+     *  CIPHER_HINT 固定一位（最多 4 次），CIPHER_RECALL_BASE+i 回填第 i 次历史猜测。 */
+    public static final int CIPHER_SUBMIT=5, CIPHER_BACK=6, CIPHER_CLEAR=7, CIPHER_HINT=8, CIPHER_RECALL_BASE=16;
+    /** 跳过解纹直接镶嵌的契合度（docs/79：0/1/2/3/4 次提示 = 100/97/94/91/90%，跳过 = 90%）。 */
+    public static final float GEM_SKIP_SCALE=0.90f;
+    /** 灵纹符号显示名（与客户端调色条一致）。 */
+    public static final String[] CIPHER_NAMES={"赤","金","翠","青","紫"};
 
     /** 一次成功生成的盘面数据：path 为见证路线（含传送跳跃：相邻两项可不相邻，对应一次传送），eyeCells 为各符眼格（按编号顺序）。 */
     private record Carved(int[] walls,int start,int goal,int[] path,int par,int[] portals,boolean[] oneWay,int portalNeed,int[] eyeCells){}

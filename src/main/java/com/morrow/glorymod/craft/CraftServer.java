@@ -189,6 +189,7 @@ public final class CraftServer {
             case "open" -> c.show(q.kind(),q.part(),q.item());
             case "start" -> c.start(q);
             case "key" -> c.key(q);
+            case "skip" -> c.skip(q);
             case "cancel" -> {Save s=c.load();if(s!=null&&s.owner.equals(p.getUUID())&&s.trial.seed==q.seed())c.store(null);}
         }
     }
@@ -413,6 +414,16 @@ public final class CraftServer {
         if(t.extra)cost(R.extra,t.extraGroups);if(t.kind.equals("rune")&&!rune(t))return;if(t.kind.equals("gem")&&!gem(t))return;
         apply(t,t.quality(R));
     }
+    /** 嵌灵解纹「跳过」（docs/79）：不推理直接按 90% 契合镶嵌，仍消耗 1 颗宝石；失败/校验不过时保留存档与宝石。 */
+    private void skip(Request q){
+        Save s=load();
+        if(s==null||!s.owner.equals(player.getUUID())||s.trial.seed!=q.seed()||!s.trial.kind.equals("gem")||s.trial.done){result("当前没有可跳过的解纹");return;}
+        if(!ready()||s.revision!=revision(false)){result("部件已变化，请重新开始");return;}
+        Trial t=s.trial; t.gemSkipped=true;
+        if(!gem(t)||!enough())return;
+        store(null);
+        apply(t,Trial.GEM_SKIP_SCALE);
+    }
     private void apply(Trial t,float quality){
         float q=Math.clamp(quality,0f,Math.max(1f,R.maxQuality));
         if(t.kind.equals("forge")){
@@ -498,15 +509,14 @@ public final class CraftServer {
                 var style=GemStyleCatalog.resolve(id);
                 // 玩家在编辑页选择的形状（为空则用该类型默认样式）；保存宝石类型、模型、纹理与放置位置（face/u/v）
                 String shape=(t.model==null||t.model.isBlank())?style.model():GemStyleCatalog.normalizeModel(t.model);
-                // docs/79：解纹次数越少契合越高，宝石属性按 0.94~1.00 缩放（100% 即原值）
-                float gemQ=Math.max(0f,Math.min(1f,q));
-                double scale=Trial.gemScale(gemQ);
+                // docs/79 改版：q 即契合度（0 提示解出 100%，每提示一次 -3%，跳过 90%），直接作为宝石属性倍率
+                double scale=Math.max(0.0,Math.min(1.0,q));
                 Map<String,Double> scaled=new LinkedHashMap<>();
                 for(var e:def.attributes().entrySet())scaled.put(e.getKey(),Math.round(e.getValue()*scale*10000.0)/10000.0);
                 var gem=new GemInlay(id,WeaponRefineService.gemLabel(id),scaled,-1,shape,style.texture().toString(),t.face,t.u,t.v,GemInlay.clampSize(t.size));
                 if(t.slot<gems.size()){if(!R.replaceGem)return;var old=gems.set(t.slot,gem);if(!R.destroyOld)refund=item(old.itemId().toString());}else gems.add(gem);
                 changed=p.withGems(gems).withFinish(f.update(f.integrity(),p.uses(),f.glow(),p.gems().isEmpty()?R.defaultGemGlow:f.sparkle()));
-                resultOverride="镶嵌完成 · 契合度 "+Math.round(scale*100)+"%";
+                resultOverride=(t.gemSkipped?"已跳过解纹":"镶嵌完成")+" · 契合度 "+Math.round(scale*100)+"%";
             }
             case "glow","sparkle" -> changed=p.withFinish(f.update(f.integrity(),p.uses(),t.kind.equals("glow")?!f.glow():f.glow(),t.kind.equals("sparkle")?!f.sparkle():f.sparkle()));
             case "repair" -> {
