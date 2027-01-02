@@ -18,6 +18,11 @@ public final class Trial {
     public float size=1f;
     /** 玩家在宝石编辑页选择的形状（模型名）；空则按该宝石类型默认样式。 */
     public String model="";
+    /** 宝石·嵌灵解纹（docs/79）：4 位灵纹密码（符号 0..gemSymbols-1），最多 gemMaxTries 次提交；记录每次猜测与反馈供两端绘制/存档恢复。 */
+    public int gemLen=4, gemSymbols=5, gemMaxTries=7, gemSolved;
+    public int[] gemCode=new int[0], gemGuess=new int[0], gemTries=new int[0], gemExact=new int[0], gemPartial=new int[0];
+    /** 解纹用尽次数仍未解出（Trial.done=true 且 failed=true；服务端不镶嵌、不消耗宝石）。 */
+    public boolean failed;
     /** 打磨交互（docs/54-A2-v3）：polishMode 0=首次清瑕(免费) 1=提升打磨；pKind/pStage 与本次 session 的光点一一对应；
      *  polishPhase 0=修瑕疵 1=上油 2=擦亮 3=完成；oil/wipe 为对应阶段已完成次数。 */
     public int polishMode, polishPhase, oil, wipe;
@@ -73,6 +78,79 @@ public final class Trial {
         rows=Math.clamp(r.mazeRows+difficulty+level/r.mazeFacesStep,3,7);
         // 宝石镶嵌已取消迷宫小游戏（编辑页确认后直接结算）；仅铭文保留「一笔刻符」试炼
         if(kind.equals("rune")) carve(r);
+        else if(kind.equals("gem")) initGemCipher();
+    }
+
+    // ---------- 宝石 · 嵌灵解纹（docs/79：Mastermind 式 4 位灵纹推断小游戏） ----------
+    /** 初始化解纹密码：4 位、5 种符号（可重复，排除全同）；用 splitmix64 从种子派生，避免相邻种子相关。 */
+    private void initGemCipher(){
+        gemLen=4; gemSymbols=5; gemMaxTries=7; gemSolved=0; failed=false;
+        gemGuess=new int[gemLen]; Arrays.fill(gemGuess,-1);
+        gemTries=new int[0]; gemExact=new int[0]; gemPartial=new int[0];
+        long z=seed+0x434950484552L;
+        gemCode=new int[gemLen];
+        for(int attempt=0;attempt<64;attempt++){
+            int[] c=new int[gemLen]; boolean allSame=true;
+            for(int i=0;i<gemLen;i++){
+                z+=0x9E3779B97F4A7C15L;
+                long x=z;
+                x=(x^(x>>>30))*0xBF58476D1CE4E5B9L;
+                x=(x^(x>>>27))*0x94D049BB133111EBL;
+                x=x^(x>>>31);
+                c[i]=(int)Long.remainderUnsigned(x,gemSymbols);
+                if(i>0&&c[i]!=c[0])allSame=false;
+            }
+            if(!allSame||attempt==63){gemCode=c;break;}
+        }
+    }
+    /** 已提交的猜测次数（解纹历史长度）。 */
+    public int cipherAttempts(){return gemExact==null?0:gemExact.length;}
+    /** 把一次猜测（每格 3 bit）打包成 int，供历史存档与绘制。 */
+    public static int cipherPack(int[] g){
+        int v=0;
+        for(int i=0;i<g.length;i++)v|=(g[i]&7)<<(i*3);
+        return v;
+    }
+    /** 从打包值取出第 i 格符号。 */
+    public static int cipherAt(int packed,int i){return (packed>>(i*3))&7;}
+    /** 解纹次数对应的契合度：1 次=1.00，每多 1 次 -0.05，7 次=0.70。 */
+    public float cipherQuality(){
+        if(cipherAttempts()<=0)return 0.70f;
+        return Math.max(0.70f,1f-0.05f*Math.max(0,cipherAttempts()-1));
+    }
+    /** 宝石属性倍率：契合度 q∈[0.70,1.00] → 0.94~1.00（docs/79）。 */
+    public static float gemScale(float q){return 0.80f+0.20f*Math.max(0f,Math.min(1f,q));}
+    /** 解纹输入：0..gemSymbols-1 填入下一个空位；CIPHER_BACK 退格；CIPHER_CLEAR 清空；CIPHER_SUBMIT 提交并记录金/银点反馈。 */
+    private boolean acceptCipher(int key,int ms){
+        if(failed||gemSolved>0)return false;
+        if(key>=0&&key<gemSymbols){
+            int slot=-1; for(int i=0;i<gemLen;i++)if(gemGuess[i]<0){slot=i;break;}
+            if(slot<0)feedback="已填满 "+gemLen+" 枚灵纹";
+            else {gemGuess[slot]=key; feedback="";}
+        } else if(key==CIPHER_BACK){
+            int slot=-1; for(int i=gemLen-1;i>=0;i--)if(gemGuess[i]>=0){slot=i;break;}
+            if(slot>=0)gemGuess[slot]=-1;
+            feedback="退格";
+        } else if(key==CIPHER_CLEAR){
+            Arrays.fill(gemGuess,-1); feedback="已清空";
+        } else if(key==CIPHER_SUBMIT){
+            for(int i=0;i<gemLen;i++)if(gemGuess[i]<0){feedback="请先填满 "+gemLen+" 枚灵纹";return true;}
+            int[] code=gemCode.clone(), guess=gemGuess.clone();
+            int exact=0;
+            for(int i=0;i<gemLen;i++)if(guess[i]==code[i]){exact++;code[i]=-1;guess[i]=-1;}
+            int[] fc=new int[gemSymbols], fg=new int[gemSymbols];
+            for(int i=0;i<gemLen;i++){if(code[i]>=0)fc[code[i]]++; if(guess[i]>=0)fg[guess[i]]++;}
+            int partial=0; for(int s=0;s<gemSymbols;s++)partial+=Math.min(fc[s],fg[s]);
+            int n=cipherAttempts();
+            gemTries=Arrays.copyOf(gemTries,n+1); gemTries[n]=cipherPack(gemGuess);
+            gemExact=Arrays.copyOf(gemExact,n+1); gemExact[n]=exact;
+            gemPartial=Arrays.copyOf(gemPartial,n+1); gemPartial[n]=partial;
+            Arrays.fill(gemGuess,-1);
+            if(exact==gemLen){gemSolved=n+1;done=true;feedback="解纹成功 · 契合 "+Math.round(gemScale(cipherQuality())*100)+"%";}
+            else if(n+1>=gemMaxTries){failed=true;done=true;feedback="解纹失败";}
+            else feedback="位置对 "+exact+" · 符号对 "+partial;
+        } else return false;
+        steps++; time=ms; return true;
     }
 
     // ---------- 铭文 · 灵纹迷宫（docs/59 v2 + docs/67 传送阵 + docs/74 v4「可擦改的一笔刻符」） ----------
@@ -95,6 +173,8 @@ public final class Trial {
     public static final int KEY_UNDO=4;
     /** 重刻键（Trial.accept 的 key=KEY_RESTART）：清空整条灵纹、回到入口重新下笔（v4 起免费不限次，不计入铭纹长度）。 */
     public static final int KEY_RESTART=5;
+    /** 嵌灵解纹（docs/79）按键：0..gemSymbols-1 = 选择灵纹符号；CIPHER_SUBMIT 提交猜测，CIPHER_BACK 退格，CIPHER_CLEAR 清空。 */
+    public static final int CIPHER_SUBMIT=5, CIPHER_BACK=6, CIPHER_CLEAR=7;
 
     /** 一次成功生成的盘面数据：path 为见证路线（含传送跳跃：相邻两项可不相邻，对应一次传送），eyeCells 为各符眼格（按编号顺序）。 */
     private record Carved(int[] walls,int start,int goal,int[] path,int par,int[] portals,boolean[] oneWay,int portalNeed,int[] eyeCells){}
@@ -1261,6 +1341,7 @@ public final class Trial {
     public boolean accept(int key,int ms,Rules r){
         if(done || ms<time || ms>3600000 || steps>=4096)return false;
         switch(kind){
+            case "gem" -> {return acceptCipher(key,ms);}
             case "forge" -> {
                 if(key!=0 || (steps>0 && ms-time<r.minHitMs))return false;
                 double d=Math.abs(swing(ms,r))/window(r);
@@ -1394,6 +1475,8 @@ public final class Trial {
         }
         // 打磨：无难度、无失误判定，品质为按种子生成的正态分布随机值（抛光粉提升均值）
         if(kind.equals("polish")) return polishQuality(r);
+        // 嵌灵解纹（docs/79）：解出所用次数越少契合越高（1 次=1.00，每多 1 次 -0.05，下限 0.70）
+        if(kind.equals("gem")) return cipherQuality();
         float raw=switch(kind){
             case "rune" -> {
                 // 灵纹迷宫（docs/74 v4）：只看最终铭纹长度（已刻步数 = trailLen-1）与标准 par 的差；

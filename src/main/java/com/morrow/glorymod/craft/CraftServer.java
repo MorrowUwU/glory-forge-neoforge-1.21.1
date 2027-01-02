@@ -166,10 +166,11 @@ public final class CraftServer {
             if(kind.equals("gem")){var def=GemCatalog.activeDefinitions(GloryConfig.GEM_DEFINITIONS.get()).get(ResourceLocation.tryParse(name));if(def==null)return;info.addFirst(WeaponRefineService.gemLabel(def.itemId())+" "+def.attributes());}
         }
         Save s=load();Trial resume=null;
-        // 宝石镶嵌不再有试炼：旧存档里的 gem 进度不再恢复
-        if(s!=null && !kind.equals("gem") && s.owner.equals(player.getUUID()) && s.trial.kind.equals(kind) && s.trial.part.equals(id) && s.revision==revision(forge) && !s.trial.done
+        // 宝石镶嵌改为「嵌灵解纹」小游戏（docs/79）：旧版本没有 gemCode 的 gem 存档不恢复，避免卡在空盘面
+        if(s!=null && s.owner.equals(player.getUUID()) && s.trial.kind.equals(kind) && s.trial.part.equals(id) && s.revision==revision(forge) && !s.trial.done
                 && (!kind.equals("rune") || (s.trial.cols>0 && s.trial.grid!=null && s.trial.grid.length==s.trial.cols*s.trial.cols && s.trial.walls!=null && s.trial.walls.length==s.trial.cols*s.trial.cols && s.trial.trail!=null && s.trial.trail.length>=s.trial.cols*s.trial.cols
-                && (s.trial.portals==null || (s.trial.portals.length%2==0 && s.trial.portals.length<=8))))){resume=s.trial;clock(resume);
+                && (s.trial.portals==null || (s.trial.portals.length%2==0 && s.trial.portals.length<=8))))
+                && (!kind.equals("gem") || (s.trial.gemCode!=null && s.trial.gemLen>0 && s.trial.gemCode.length==s.trial.gemLen && s.trial.gemGuess!=null && s.trial.gemGuess.length==s.trial.gemLen))){resume=s.trial;clock(resume);
             if(resume.portals==null)resume.portals=new int[0];
             if(resume.portalOneWay==null)resume.portalOneWay=new boolean[0];
         }
@@ -305,14 +306,16 @@ public final class CraftServer {
                 if(gid==null||GemCatalog.activeDefinitions(GloryConfig.GEM_DEFINITIONS.get()).get(gid)==null){result("请先选择宝石");return;}
                 if(q.slot()<0||q.slot()>part.gems().size()||q.slot()>=slots(part)){result("没有可用宝石槽");return;}
                 if(q.slot()<part.gems().size()&&!R.replaceGem){result("该宝石槽不可替换");return;}
-                // 直接镶嵌：校验位置/槽位/宝石持有后一次性扣料并写入成品，不再进入迷宫试炼
+                // 嵌灵解纹（docs/79）：先不扣宝石，进入 4 位灵纹推断试炼；完成后在 key 里校验并结算，失败则不消耗
                 Trial gemTrial=new Trial(kind,q.part(),q.item(),0,0,q.slot(),player.getRandom().nextLong(),1,1,false,R);
                 gemTrial.face=runeFace;gemTrial.u=runeU;gemTrial.v=runeV;
                 float sz=q.size()>0f?q.size():1f;
                 gemTrial.size=GemInlay.clampSize(sz);
                 if(q.model()!=null&&!q.model().isBlank())gemTrial.model=GemStyleCatalog.normalizeModel(q.model());
                 if(!gem(gemTrial)||!enough())return;
-                apply(gemTrial,1f);
+                store(new Save(player.getUUID(),revision(false),gemTrial));
+                clock(gemTrial);
+                CraftPacket.send(player,new View(kind,gemTrial.part,gemTrial.item,R,gemTrial,"",faces(part,false),slots(part),List.of(),"",-1,.5f,.5f));
                 return;
             }
         }
@@ -401,6 +404,12 @@ public final class CraftServer {
         if(polishNow && toolItem!=null && t.lastStepValid) AssemblyService.consumeItem(player,toolItem,1);
         if(!t.done){store(s);return;}
         store(null);
+        if(t.kind.equals("gem") && t.failed){
+            // 解纹失败（docs/79）：不扣宝石、不写成品，回到宝石编辑页并保留提示（宝石未消耗，可重新挑战）
+            PartState pp=part(t.part);
+            CraftPacket.send(player,new View("gem",t.part,t.item,R,null,"解纹失败 · 宝石未消耗，可重新挑战",pp==null?0:faces(pp,false),pp==null?0:slots(pp),List.of(),"",-1,.5f,.5f));
+            return;
+        }
         if(t.extra)cost(R.extra,t.extraGroups);if(t.kind.equals("rune")&&!rune(t))return;if(t.kind.equals("gem")&&!gem(t))return;
         apply(t,t.quality(R));
     }
@@ -489,9 +498,15 @@ public final class CraftServer {
                 var style=GemStyleCatalog.resolve(id);
                 // 玩家在编辑页选择的形状（为空则用该类型默认样式）；保存宝石类型、模型、纹理与放置位置（face/u/v）
                 String shape=(t.model==null||t.model.isBlank())?style.model():GemStyleCatalog.normalizeModel(t.model);
-                var gem=new GemInlay(id,WeaponRefineService.gemLabel(id),def.attributes(),-1,shape,style.texture().toString(),t.face,t.u,t.v,GemInlay.clampSize(t.size));
+                // docs/79：解纹次数越少契合越高，宝石属性按 0.94~1.00 缩放（100% 即原值）
+                float gemQ=Math.max(0f,Math.min(1f,q));
+                double scale=Trial.gemScale(gemQ);
+                Map<String,Double> scaled=new LinkedHashMap<>();
+                for(var e:def.attributes().entrySet())scaled.put(e.getKey(),Math.round(e.getValue()*scale*10000.0)/10000.0);
+                var gem=new GemInlay(id,WeaponRefineService.gemLabel(id),scaled,-1,shape,style.texture().toString(),t.face,t.u,t.v,GemInlay.clampSize(t.size));
                 if(t.slot<gems.size()){if(!R.replaceGem)return;var old=gems.set(t.slot,gem);if(!R.destroyOld)refund=item(old.itemId().toString());}else gems.add(gem);
                 changed=p.withGems(gems).withFinish(f.update(f.integrity(),p.uses(),f.glow(),p.gems().isEmpty()?R.defaultGemGlow:f.sparkle()));
+                resultOverride="镶嵌完成 · 契合度 "+Math.round(scale*100)+"%";
             }
             case "glow","sparkle" -> changed=p.withFinish(f.update(f.integrity(),p.uses(),t.kind.equals("glow")?!f.glow():f.glow(),t.kind.equals("sparkle")?!f.sparkle():f.sparkle()));
             case "repair" -> {

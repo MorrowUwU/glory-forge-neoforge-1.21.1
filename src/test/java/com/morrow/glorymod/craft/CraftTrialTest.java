@@ -831,14 +831,105 @@ class CraftTrialTest {
     }
 
     @Test
-    void gemHasNoMazeTrialButRuneKeepsIt() {
+    void gemUsesCipherTrialInsteadOfMaze() {
         Rules r = new Rules();
         Trial gem = new Trial("gem", "blade", "minecraft:quartz", 0, 0, 0, 7L, 1, 1, false, r);
         assertNull(gem.grid, "gem no longer builds a carve board");
-        assertFalse(gem.accept(0, 100, r), "gem rejects carve movement input");
+        assertEquals(4, gem.gemLen, "cipher length is 4");
+        assertEquals(5, gem.gemSymbols, "five rune symbols");
+        assertEquals(7, gem.gemMaxTries, "seven attempts");
+        assertEquals(4, gem.gemCode.length, "secret code generated");
+        assertEquals(4, gem.gemGuess.length, "guess row allocated");
+        assertFalse(gem.accept(99, 100, r), "unknown cipher key rejected");
+        assertTrue(gem.accept(0, 100, r), "symbol key fills the first slot");
+        assertEquals(0, gem.gemGuess[0], "first slot holds symbol 0");
         Trial rune = new Trial("rune", "blade", "", 0, 0, 0, 7L, 10, 1, false, r);
         assertTrue(rune.grid != null && rune.grid.length == rune.cols * rune.cols, "rune builds its maze grid");
         assertTrue(rune.walls != null && rune.walls.length == rune.cols * rune.cols, "rune builds wall masks");
+    }
+
+    /** 依次输入 syms 并提交一次解纹猜测，返回最后一次 accept 的结果。 */
+    private static boolean cipherGuess(Trial t, Rules r, int... syms) {
+        int ms = Math.max(100, t.time + 20);
+        boolean ok = true;
+        for (int sym : syms) {
+            ms += 20;
+            ok = t.accept(sym, ms, r);
+        }
+        return ok && t.accept(Trial.CIPHER_SUBMIT, ms + 20, r);
+    }
+
+    @Test
+    void gemCipherCodeIsDeterministicAndValid() {
+        Rules r = new Rules();
+        for (int seed = 0; seed < 16; seed++) {
+            Trial a = new Trial("gem", "blade", "minecraft:quartz", 0, 0, 0, seed, 1, 1, false, r);
+            Trial b = new Trial("gem", "blade", "minecraft:quartz", 0, 0, 0, seed, 1, 1, false, r);
+            assertTrue(Arrays.equals(a.gemCode, b.gemCode), "same seed -> same cipher code");
+            boolean allSame = true;
+            for (int i = 0; i < a.gemCode.length; i++) {
+                check(a.gemCode[i] >= 0 && a.gemCode[i] < a.gemSymbols, "symbol in range");
+                if (i > 0 && a.gemCode[i] != a.gemCode[0]) allSame = false;
+            }
+            check(!allSame, "all-same codes are excluded: " + Arrays.toString(a.gemCode));
+        }
+    }
+
+    @Test
+    void gemCipherFeedbackCountsExactAndPartialWithDuplicates() {
+        Rules r = new Rules();
+        Trial t = new Trial("gem", "blade", "minecraft:quartz", 0, 0, 0, 7L, 1, 1, false, r);
+        t.gemCode = new int[]{0, 0, 1, 2};
+        // 退格 / 清空
+        t.accept(0, 100, r);
+        t.accept(1, 120, r);
+        check(t.accept(Trial.CIPHER_BACK, 140, r), "backspace accepted");
+        assertEquals(0, t.gemGuess[0], "first symbol kept");
+        assertEquals(-1, t.gemGuess[1], "second symbol removed");
+        check(t.accept(Trial.CIPHER_CLEAR, 160, r), "clear accepted");
+        for (int v : t.gemGuess) assertEquals(-1, v, "all slots cleared");
+        // 提交不完整猜测不消耗次数
+        check(t.accept(Trial.CIPHER_SUBMIT, 180, r), "incomplete submit handled");
+        assertEquals(0, t.cipherAttempts(), "incomplete guess is not recorded");
+        check(t.feedback.contains("填满"), "feedback asks for a full guess: " + t.feedback);
+        // 0,1,0,0 vs 密码 0,0,1,2 → 位置对 1、符号对 2（重复符号按最小频次计数）
+        check(cipherGuess(t, r, 0, 1, 0, 0), "complete guess submitted");
+        assertEquals(1, t.cipherAttempts(), "one attempt recorded");
+        assertEquals(1, t.gemExact[0], "exact count");
+        assertEquals(2, t.gemPartial[0], "partial count with duplicates");
+        assertEquals(0, Trial.cipherAt(t.gemTries[0], 0), "history decodes slot 0");
+        assertEquals(1, Trial.cipherAt(t.gemTries[0], 1), "history decodes slot 1");
+        assertEquals(-1, t.gemGuess[0], "guess row cleared after submit");
+        check(!t.done && !t.failed, "not solved yet");
+        // 直接解出：第 2 次
+        check(cipherGuess(t, r, 0, 0, 1, 2), "correct guess accepted");
+        check(t.done && !t.failed && t.gemSolved == 2, "solved on the second attempt");
+        assertEquals(0.95f, t.quality(r), 1e-5, "second-attempt quality = 0.95");
+        assertEquals(0.99f, Trial.gemScale(t.quality(r)), 1e-5f, "gem scale at 0.95 = 0.99");
+        assertFalse(t.accept(0, t.time + 100, r), "no input after completion");
+    }
+
+    @Test
+    void gemCipherFailsAfterMaxTriesAndQualityTracksAttempts() {
+        Rules r = new Rules();
+        Trial t = new Trial("gem", "blade", "minecraft:quartz", 0, 0, 0, 11L, 1, 1, false, r);
+        t.gemCode = new int[]{4, 4, 4, 4};
+        int[] wrong = {0, 1, 2, 3};
+        for (int i = 0; i < t.gemMaxTries; i++) {
+            check(cipherGuess(t, r, wrong), "wrong guess " + (i + 1) + " accepted");
+            assertEquals(i + 1, t.cipherAttempts(), "attempt count increments");
+        }
+        check(t.done && t.failed && t.gemSolved == 0, "seven wrong guesses fail the trial");
+        assertEquals(0.70f, t.quality(r), 1e-5, "failed/7-attempt floor quality = 0.70");
+        assertEquals(0.94f, Trial.gemScale(t.quality(r)), 1e-5f, "gem scale at 0.70 = 0.94");
+        assertFalse(t.accept(Trial.CIPHER_SUBMIT, t.time + 100, r), "no input after failure");
+
+        Trial one = new Trial("gem", "blade", "minecraft:quartz", 0, 0, 0, 13L, 1, 1, false, r);
+        one.gemCode = new int[]{1, 2, 3, 4};
+        check(cipherGuess(one, r, 1, 2, 3, 4), "first-try solve");
+        check(one.done && !one.failed && one.gemSolved == 1, "solved in one attempt");
+        assertEquals(1.0f, one.quality(r), 1e-5, "first-try quality = 1.0");
+        assertEquals(1.0f, Trial.gemScale(one.quality(r)), 1e-5f, "perfect cipher keeps full gem attributes");
     }
 
     @Test

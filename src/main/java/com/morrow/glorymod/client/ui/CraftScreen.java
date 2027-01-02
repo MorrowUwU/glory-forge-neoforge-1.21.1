@@ -91,6 +91,10 @@ public final class CraftScreen extends Screen {
     private static final int GATE_EDGE=0xFFC06A8A;
     /** 打磨九宫格 9 步对应的离散工序（docs/54-A2：粗磨→琢孔→拉线→整平→抛光）。 */
     private static final String[] POLISH_STEPS={"粗磨","粗磨","琢孔","琢孔","拉线","拉线","整平","整平","抛光"};
+    /** 嵌灵解纹（docs/79）：5 种灵纹符号的颜色（赤/金/翠/青/紫）与名称。 */
+    private static final int[] CIPHER_COL={0xFFE8776A,0xFFFFD98A,0xFFA6D17D,0xFF4FA8CC,0xFFB58CE0};
+    private static final String[] CIPHER_NAME={"赤","金","翠","青","紫"};
+    private static final int CIPHER_SILVER=0xFFC9C2B4;
 
     // ---- 打磨编辑状态（docs/54-A） ----
     private int polishDir = 0;                                  // 当前选择的打磨方向（PolishState.DIR_*）
@@ -199,8 +203,8 @@ public final class CraftScreen extends Screen {
         }
         if(mc.screen instanceof CraftScreen)mc.popGuiLayer();
         if(!view.message().isEmpty()){
-            if(view.kind().equals("polish") && view.trial()==null){
-                // 打磨完成后留在打磨页面：重建为编辑页并在页面内显示结果提示
+            if((view.kind().equals("polish") || view.kind().equals("gem")) && view.trial()==null){
+                // 打磨完成 / 解纹失败后留在原编辑页：重建为编辑页并在页面内显示结果提示
                 if(mc.screen!=null && mc.player.containerMenu!=mc.player.inventoryMenu)mc.pushGuiLayer(new CraftScreen(view));
                 return;
             }
@@ -222,6 +226,7 @@ public final class CraftScreen extends Screen {
     private boolean shapeEditorMode(){return v.kind().equals("reshape") && t==null;}
     private boolean polishTrialMode(){return t!=null && t.kind.equals("polish");}
     private boolean runeTrialMode(){return t!=null && t.kind.equals("rune");}
+    private boolean gemTrialMode(){return t!=null && t.kind.equals("gem");}
     private boolean editorMode(){return runeEditorMode()||gemEditorMode()||polishEditorMode()||shapeEditorMode();}
     private void begin(int mode){
         boolean rune=v.kind().equals("rune");
@@ -260,6 +265,12 @@ public final class CraftScreen extends Screen {
         }
         if(t!=null && !t.done){
             if(t.kind.equals("forge")&&key==32)play(0);
+            if(t.kind.equals("gem")){
+                if(key>=49&&key<=53){play(key-49);return true;} // 1~5 选择灵纹
+                if(key==259||key==261){play(Trial.CIPHER_BACK);return true;} // Backspace / Delete 退格
+                if(key==257||key==335){play(Trial.CIPHER_SUBMIT);return true;} // Enter 提交
+                if(key==67){play(Trial.CIPHER_CLEAR);return true;} // C 清空
+            }
             if(t.kind.equals("rune")){
                 if(key==90||key==259){ // Z / Backspace：退一步（擦掉最后一格；免费不限次）
                     if(!runeUndoDown){runeUndoDown=true;play(Trial.KEY_UNDO);}
@@ -455,7 +466,7 @@ public final class CraftScreen extends Screen {
     private int mx,my;
     @Override public void render(GuiGraphics g,int mouseX,int mouseY,float delta){
         hits.clear();mx=mouseX;my=mouseY;
-        boolean wide=editorMode()||polishTrialMode()||runeTrialMode();
+        boolean wide=editorMode()||polishTrialMode()||runeTrialMode()||gemTrialMode();
         bw=wide?460:300;int bh=wide?306:220;
         x=width/2-bw/2;y=height/2-bh/2;
         // 遮罩 + 暖铜外框 + 深棕面板 + 标题栏（与 FittedDialog/openModal 同一风格）
@@ -464,7 +475,7 @@ public final class CraftScreen extends Screen {
         g.fill(x,y,x+bw,y+bh,PANEL);
         g.fill(x,y,x+bw,y+20,TITLE_BG);
         g.fill(x,y+20,x+bw,y+21,LINE);
-        String title=switch(v.kind()){case "forge"->"锤击成型";case "polish"->"打磨 · 去疵";case "rune"->"铭文 · 灵纹槽";case "gem"->"宝石 · 嵌灵位";case "replace"->"部件换材";case "reshape"->"改形 · 外形微调";default->"整件修复";};
+        String title=switch(v.kind()){case "forge"->"锤击成型";case "polish"->"打磨 · 去疵";case "rune"->"铭文 · 灵纹槽";case "gem"->gemTrialMode()?"宝石 · 解纹":"宝石 · 嵌灵位";case "replace"->"部件换材";case "reshape"->"改形 · 外形微调";default->"整件修复";};
         text(g,9,6,v.part().isEmpty()?title:title+"  /  "+v.part(),GOLD);button(g,bw-30,2,26,"×",this::onClose);
         if(t!=null){game(g);return;}
         if(hasShiftDown() && part!=null && !v.kind().equals("replace")){details(g,0);return;}
@@ -693,9 +704,10 @@ public final class CraftScreen extends Screen {
         button(g,rx,ly,120,"切换面 "+(face+1)+" / "+Math.max(1,v.faces()),this::cycleFace);ly+=21;
         if(slot<n)text(g,rx,ly,r.destroyOld?"替换后原宝石消失":"替换后原宝石返还",GOLD);
 
-        // 底部：宝石镶嵌没有迷宫/挑战小游戏——放好位置与形状后，点击即直接镶嵌（消耗 ×1）
-        button(g,9,252,442,"镶嵌宝石（消耗 1 颗）",()->begin(0));
-        center(g,276,"放好位置后点击确认，将消耗 1 颗宝石",DIM);
+        // 底部：放好位置与形状后进入「嵌灵解纹」小游戏（docs/79）；解出才消耗并镶嵌，失败不消耗宝石
+        button(g,9,252,442,"解纹并镶嵌（消耗 1 颗）",()->begin(0));
+        String hint=notice.isEmpty()?"放好位置后点击确认，进入「解纹」挑战（7 次内猜出 4 枚灵纹）":notice;
+        center(g,276,hint,notice.isEmpty()?DIM:(notice.contains("失败")?DANGER:OK));
     }
 
     // ------------------------------------------------------------------ 改形：同拓扑缩放 + 锥度（docs/60 M3）
@@ -1163,6 +1175,82 @@ public final class CraftScreen extends Screen {
         }
     }
 
+    /** 嵌灵解纹（docs/79）：左侧 7 行猜测历史（灵纹块 + 金/银反馈点），右侧灵纹面板与退格/清空/提交。 */
+    private void cipherTile(GuiGraphics g,int px,int py,int size,int sym){
+        if(sym<0||sym>=CIPHER_COL.length){
+            g.fill(px,py,px+size,py+size,INPUT);
+            g.fill(px,py,px+size,py+1,BTN_LINE);g.fill(px,py+size-1,px+size,py+size,BTN_LINE);
+            g.fill(px,py,px+1,py+size,BTN_LINE);g.fill(px+size-1,py,px+size,py+size,BTN_LINE);
+            return;
+        }
+        g.fill(px,py,px+size,py+size,0xFF140E09);
+        g.fill(px+1,py+1,px+size-1,py+size-1,CIPHER_COL[sym]);
+        g.fill(px+3,py+3,px+size-3,py+4,0x55FFFFFF);
+        g.fill(px+3,py+size-4,px+size-3,py+size-3,0x33000000);
+        runeDigit(g,sym+1,px+size/2,py+size/2,Math.max(1,(size-4)/7),0xFF2A1C10);
+    }
+    private void cipherPeg(GuiGraphics g,int px,int py,int col){
+        g.fill(px,py,px+7,py+7,0xFF140E09);
+        g.fill(px+1,py+1,px+6,py+6,col);
+    }
+    private void gemTrial(GuiGraphics g){
+        int len=Math.max(1,t.gemLen);
+        int left=x+18, top=y+30, rowH=28;
+        int tries=t.cipherAttempts(), max=Math.max(1,t.gemMaxTries);
+        for(int r=0;r<max;r++){
+            int ry=top+r*rowH;
+            boolean cur=r==tries && !t.done;
+            if(cur){
+                g.fill(left-5,ry-3,left+len*26+10,ry+25,0x40FFD98A);
+                g.fill(left-5,ry-3,left+len*26+10,ry-2,GOLD);g.fill(left-5,ry+24,left+len*26+10,ry+25,GOLD);
+                g.fill(left-5,ry-3,left-4,ry+25,GOLD);g.fill(left+len*26+9,ry-3,left+len*26+10,ry+25,GOLD);
+            } else if(r>tries){
+                for(int i=0;i<len;i++)cipherTile(g,left+i*26,ry,22,-1);
+            }
+            if(r<tries){
+                int packed=t.gemTries!=null&&r<t.gemTries.length?t.gemTries[r]:0;
+                for(int i=0;i<len;i++)cipherTile(g,left+i*26,ry,22,Trial.cipherAt(packed,i));
+                int ex=t.gemExact!=null&&r<t.gemExact.length?t.gemExact[r]:0;
+                int pa=t.gemPartial!=null&&r<t.gemPartial.length?t.gemPartial[r]:0;
+                int bx=left+len*26+14, by=ry+4;
+                for(int p=0;p<4;p++){
+                    int col=p<ex?GOLD:(p<ex+pa?CIPHER_SILVER:0xFF3A3026);
+                    cipherPeg(g,bx+(p%2)*10,by+(p/2)*10,col);
+                }
+            } else if(cur){
+                for(int i=0;i<len;i++){
+                    int sym=t.gemGuess!=null&&i<t.gemGuess.length?t.gemGuess[i]:-1;
+                    cipherTile(g,left+i*26,ry,22,sym);
+                }
+            }
+        }
+        int rx=x+266;
+        text(g,rx,28,"嵌灵 · 解纹",GOLD);
+        text(g,rx,46,"按顺序猜出 "+len+" 枚灵纹",WHITE);
+        text(g,rx,59,"金点=位置对 · 银点=符号对",DIM);
+        text(g,rx,74,"已用 "+Math.min(tries,max)+" / "+max+" 次",tries>=max?DANGER:WHITE);
+        if(t.feedback!=null&&!t.feedback.isEmpty())
+            text(g,rx,88,font.plainSubstrByWidth(t.feedback,180),ACCENT);
+        text(g,rx,104,"选择灵纹（键盘 1~5）",DIM);
+        for(int i=0;i<Math.min(t.gemSymbols,CIPHER_COL.length);i++){
+            final int sym=i;
+            int px=rx+i*34, py=116;
+            var h=new Hit(px,py,31,26,()->play(sym));hits.add(h);
+            boolean over=h.contains(mx,my);
+            g.fill(px,py,px+31,py+26,over?BTN_LIT:BTN_LINE);
+            g.fill(px+1,py+1,px+30,py+25,over?BTN_HOVER:BTN);
+            cipherTile(g,px+5,py+2,22,i);
+        }
+        button(g,rx,146,84,"退格",()->play(Trial.CIPHER_BACK));
+        button(g,rx+90,146,84,"清空",()->play(Trial.CIPHER_CLEAR));
+        button(g,rx,168,174,"提交解纹  /  Enter",()->play(Trial.CIPHER_SUBMIT));
+        float nextQ=1f-0.05f*Math.max(0,tries);
+        text(g,rx,194,"下次解出契合 "+Math.round(Trial.gemScale(Math.max(0.70f,nextQ))*100)+"%",ACCENT);
+        text(g,rx,208,"次数越少，契合度越高",DIM);
+        text(g,rx,220,"失败不消耗宝石，可重新挑战",DIM);
+        text(g,rx,236,"Backspace 退格 · C 清空",DIM);
+    }
+
     private void polishTrial(GuiGraphics g){
         if(!previewLoaded||preview==null){preview=ClientWorkbenchUI.craftPartPreview(v.part());previewLoaded=true;}
         text(g,12,28,"方向："+PolishState.DIR_NAMES[Math.max(0,Math.min(3,t.point))],GOLD);
@@ -1555,6 +1643,7 @@ public final class CraftScreen extends Screen {
         int ms=elapsed();
         if(t.done){center(g,runeTrialMode()?150:90,"等待校验…",GOLD);return;}
         switch(t.kind){
+            case "gem" -> {gemTrial(g);return;}
             case "forge" -> {
                 String phase=(t.extraGroups>0&&t.steps>=t.baseHits)?"追加锤 ":"";
                 center(g,34,phase+"第 "+(t.steps+1)+" / "+t.hits+" 锤   "+t.feedback,GOLD);
