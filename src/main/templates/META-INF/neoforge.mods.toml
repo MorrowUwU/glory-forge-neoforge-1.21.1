@@ -92,7 +92,7 @@ config="${mod_id}.mixins.json"
     modId="ldlib2"
     type="required"
     reason="Glory Forge UI, 3D part editor and workbench screens are built on LDLib2."
-    versionRange="[${ldlib2_version},)"
+    versionRange="[${ldlib2_min_version},)"
     ordering="AFTER"
     side="BOTH"
 

@@ -27,6 +27,9 @@ public final class SheathRenderEvents {
         ItemStack stack = event.getItemStack();
         if (SheathState.requiresSheath(stack) && !SheathState.isDrawn(stack)) {
             event.setCanceled(true);
+            if (WeaponRenderProbe.ENABLED) {
+                WeaponRenderProbe.firstPersonHandCanceled();
+            }
         }
     }
 }

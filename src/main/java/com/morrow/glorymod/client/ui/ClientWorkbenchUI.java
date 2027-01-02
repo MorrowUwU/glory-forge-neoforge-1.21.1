@@ -139,9 +139,22 @@ public final class ClientWorkbenchUI {
     private static Session active;
     static ItemStack craftStack(){return active!=null?active.workStack():Minecraft.getInstance().player.getMainHandItem();}
 
-    /** 工艺界面（铭文编辑）用的部件三维预览数据：当前会话已烘焙的网格、原始网格与材质组。 */
+    /**
+     * 工艺界面（铭文/宝石/打磨/改形编辑）用的部件三维预览数据。
+     * <ul>
+     *   <li>{@code mesh/baked}：原始（未变换）网格，供改形计算、体积/攻击距离估算使用；</li>
+     *   <li>{@code displayMesh/displayBaked}：按该部件在成品武器里的实际变换（当前形态的旋转 + 有效缩放）烘焙后的显示网格，
+     *       供 3D 预览绘制与铭文/宝石/瑕疵图层、拾取使用（docs/71），与成品实际外观一致。</li>
+     * </ul>
+     */
     record CraftPartPreview(com.morrow.glorymod.geometry.BakedPartMesh baked, com.morrow.glorymod.geometry.PartMeshData mesh,
-                            Map<String, com.morrow.glorymod.client.render.PartMaterialResolver.PartLook> looks) {
+                            Map<String, com.morrow.glorymod.client.render.PartMaterialResolver.PartLook> looks,
+                            com.morrow.glorymod.geometry.PartMeshData displayMesh,
+                            com.morrow.glorymod.geometry.BakedPartMesh displayBaked) {
+        CraftPartPreview(com.morrow.glorymod.geometry.BakedPartMesh baked, com.morrow.glorymod.geometry.PartMeshData mesh,
+                         Map<String, com.morrow.glorymod.client.render.PartMaterialResolver.PartLook> looks) {
+            this(baked, mesh, looks, mesh, baked);
+        }
     }
 
     static CraftPartPreview craftPartPreview(String partId) {
@@ -149,7 +162,53 @@ public final class ClientWorkbenchUI {
         if (s == null || partId == null) return null;
         PartSceneObject obj = s.objects.get(partId);
         if (obj == null || obj.meshData() == null || obj.bakedMesh() == null) return null;
-        return new CraftPartPreview(obj.bakedMesh(), obj.meshData(), obj.renderLooks());
+        TransformData tf = craftPartRenderTransform(partId);
+        var disp = com.morrow.glorymod.geometry.PartRenderSpace.displayMesh(obj.meshData(), tf);
+        if (disp == null) {
+            return new CraftPartPreview(obj.bakedMesh(), obj.meshData(), obj.renderLooks());
+        }
+        return new CraftPartPreview(obj.bakedMesh(), obj.meshData(), obj.renderLooks(), disp.data(), disp.baked());
+    }
+
+    /**
+     * 部件在成品武器当前外观下的有效变换（与世界渲染 drawParts / targetTransforms 同口径）：
+     * 位置/旋转取当前形态目标；非魔法部件的缩放锁定为形态 0 基础缩放，魔法部件取当前形态目标缩放。
+     * 供工艺界面 3D 预览把部件缩放/旋转烘焙进显示网格，避免预览是「未缩放的裸网格」而与实际部件不一致。
+     */
+    static TransformData craftPartRenderTransform(String partId) {
+        try {
+            ItemStack stack = craftStack();
+            AssemblyProgress prog = stack.get(ModDataComponents.ASSEMBLY_PROGRESS.get());
+            if (prog == null || partId == null) {
+                return TransformData.IDENTITY;
+            }
+            List<PartState> parts = prog.parts();
+            PartState target = null;
+            for (PartState p : parts) {
+                if (partId.equals(p.partId())) {
+                    target = p;
+                    break;
+                }
+            }
+            if (target == null) {
+                return TransformData.IDENTITY;
+            }
+            com.morrow.glorymod.weapon.WeaponForms forms = stack.get(ModDataComponents.WEAPON_FORMS.get());
+            if (forms == null || forms.forms().isEmpty()) {
+                return target.transform();
+            }
+            Map<String, TransformData> baseMap = forms.basePartTransforms(parts);
+            TransformData base = baseMap.getOrDefault(partId, target.transform());
+            com.morrow.glorymod.weapon.WeaponForm form = forms.currentForm();
+            Map<String, TransformData> formMap = form != null ? form.partTransforms() : Map.of();
+            TransformData dst = formMap.getOrDefault(partId, base);
+            float sx = target.allowFloating() ? dst.sx() : base.sx();
+            float sy = target.allowFloating() ? dst.sy() : base.sy();
+            float sz = target.allowFloating() ? dst.sz() : base.sz();
+            return new TransformData(dst.px(), dst.py(), dst.pz(), dst.qx(), dst.qy(), dst.qz(), dst.qw(), sx, sy, sz);
+        } catch (Throwable ignored) {
+            return TransformData.IDENTITY;
+        }
     }
 
     /**
@@ -688,6 +747,9 @@ public final class ClientWorkbenchUI {
         private boolean stowedPreview;
         private Button stowedPreviewCheck;
         private PartSceneObject stowedGuideTorso, stowedGuideLegs, stowedGuideHead, stowedGuideVisor, stowedGuideChestMark;
+        // docs/69：入鞘预览里的握点/拔出方向标记（青=握点，橙=拔出方向与行程）
+        private PartSceneObject stowedGuideGrip, stowedGuideAxis;
+        private com.morrow.glorymod.weapon.SheathSocket.Placement stowedPlacement;
         // docs/67 修订：入鞘预览直接在人体参考上拖动微调整把武器的显示姿态（Gizmo 操纵挂点姿态，只平移旋转、不缩放）
         private final Transform stowedGizmoTransform = new Transform(new SceneObject());
         private String localStowedAnchor = "none";
@@ -5178,13 +5240,9 @@ public final class ClientWorkbenchUI {
             return q.normalize();
         }
 
-        /** 身体模型局部空间的腰/背挂点偏移（与 StowedWeaponRenderer 一致：+Y 向下、-Z 向前、+X 玩家左侧）。 */
+        /** 身体模型局部空间的腰/背挂点偏移（与 StowedWeaponRenderer / SheathSocket 共用同一常量表）。 */
         private static float[] stowedAnchorOffset(String anchor) {
-            return switch (com.morrow.glorymod.blueprint.BlueprintStowed.normalizeAnchor(anchor)) {
-                case com.morrow.glorymod.blueprint.BlueprintStowed.WAIST_RIGHT -> new float[]{-0.30f, 0.62f, 0.04f};
-                case com.morrow.glorymod.blueprint.BlueprintStowed.BACK -> new float[]{0.0f, 0.42f, 0.22f};
-                default -> new float[]{0.30f, 0.62f, 0.04f};
-            };
+            return com.morrow.glorymod.weapon.SheathSocket.anchorOffset(anchor);
         }
 
         /** 入鞘预览中「武器包围盒中心」的世界相对坐标（未加场景 anchor）：颈部基准 1.55 + 翻转 Y 后的（挂点偏移 + stowed 平移）。 */
@@ -5225,32 +5283,24 @@ public final class ClientWorkbenchUI {
 
         /**
          * 计算入鞘预览的整组变换矩阵 G（蓝图武器空间 → 预览世界相对场景 anchor），
-         * 与 {@code WeaponBlueprintRenderer.renderStowed} 完全同构：刚体对齐锚点（忽略锚点缩放）→ 包围盒居中 → 1.05/跨度归一化
-         * → stowed 姿态 → 身体翻转与腰/背挂点偏移。避免预览只把蓝图原点放在挂点、武器整体偏移。
+         * 与 {@code WeaponBlueprintRenderer.renderStowed} 共用 {@link com.morrow.glorymod.weapon.SheathSocket}
+         * （同一套锚点刚体对齐、包围盒居中、1.05/跨度归一化、stowed 姿态与腰/背挂点偏移），
+         * 同时更新握点/拔出方向标记。
          */
         private void updateStowedPreviewMatrix(WorkbenchSession ws) {
             stowedPreviewMatrix = null;
+            stowedPlacement = null;
             if (ws == null || ws.parts().isEmpty()) {
                 return;
             }
             List<PartState> parts = ws.parts();
-            String anchorId = resolveStowedAnchorId(ws, parts);
-            TransformData anchorTf = TransformData.IDENTITY;
+            java.util.Map<String, TransformData> transforms = new java.util.LinkedHashMap<>();
             for (PartState p : parts) {
-                if (p.partId().equals(anchorId)) {
-                    anchorTf = p.transform();
-                    break;
-                }
+                transforms.put(p.partId(), p.transform());
             }
-            Matrix4f anchorInvRigid = new Matrix4f()
-                    .translate(anchorTf.px(), anchorTf.py(), anchorTf.pz())
-                    .rotate(new Quaternionf(anchorTf.qx(), anchorTf.qy(), anchorTf.qz(), anchorTf.qw()).normalize())
-                    .invert();
-            float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, minZ = Float.MAX_VALUE;
-            float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
-            boolean any = false;
-            Vector3f tmp = new Vector3f();
-            for (PartState p : parts) {
+            java.util.Set<String> sheathIds = com.morrow.glorymod.material.SheathRules.sheathPartIds(parts,
+                    com.morrow.glorymod.material.SheathRules.coreSlotsForType(ws.weaponType()));
+            com.morrow.glorymod.weapon.SheathSocket.BoundsLookup lookup = p -> {
                 PartMeshData mesh = resolveMesh(ws, p.partId());
                 float[] b = mesh != null ? mesh.bounds() : null;
                 if (b == null || b.length < 6) {
@@ -5259,40 +5309,22 @@ public final class ClientWorkbenchUI {
                         b = o.localBounds();
                     }
                 }
-                if (b == null || b.length < 6) {
-                    continue;
-                }
-                Matrix4f local = new Matrix4f(anchorInvRigid).mul(partMatrix(p.transform()));
-                for (int i = 0; i < 8; i++) {
-                    tmp.set((i & 1) == 0 ? b[0] : b[3], (i & 2) == 0 ? b[1] : b[4], (i & 4) == 0 ? b[2] : b[5]);
-                    local.transformPosition(tmp);
-                    minX = Math.min(minX, tmp.x); maxX = Math.max(maxX, tmp.x);
-                    minY = Math.min(minY, tmp.y); maxY = Math.max(maxY, tmp.y);
-                    minZ = Math.min(minZ, tmp.z); maxZ = Math.max(maxZ, tmp.z);
-                }
-                any = true;
-            }
-            if (!any) {
+                return b;
+            };
+            com.morrow.glorymod.blueprint.BlueprintStowed st = previewStowed();
+            com.morrow.glorymod.weapon.SheathSocket.Placement placement =
+                    com.morrow.glorymod.weapon.SheathSocket.compute(parts, transforms, ws.handAnchorPartId(), st,
+                            sheathIds, lookup);
+            if (placement == null) {
                 return;
             }
-            float cx = (minX + maxX) * 0.5f, cy = (minY + maxY) * 0.5f, cz = (minZ + maxZ) * 0.5f;
-            float span = Math.max(0.001f, Math.max(maxX - minX, Math.max(maxY - minY, maxZ - minZ)));
-            float uniform = Math.max(0.02f, Math.min(8f, 1.05f / span));
-            com.morrow.glorymod.blueprint.BlueprintStowed st = previewStowed();
-            TransformData s = st.transform();
-            float[] ao = stowedAnchorOffset(st.anchor());
-            Matrix4f stowedPose = new Matrix4f()
-                    .translate(s.px(), s.py(), s.pz())
-                    .rotate(new Quaternionf(s.qx(), s.qy(), s.qz(), s.qw()).normalize())
-                    .mul(new Matrix4f().rotate(new Quaternionf().rotationZ((float) Math.PI)));
+            stowedPlacement = placement;
+            float[] ao = com.morrow.glorymod.weapon.SheathSocket.anchorOffset(st.anchor());
             Matrix4f g = new Matrix4f();
             g.translate(0f, 1.55f, 0f);
             g.rotate(new Quaternionf().rotationX((float) Math.PI));
             g.translate(ao[0], ao[1], ao[2]);
-            g.mul(stowedPose);
-            g.scale(uniform);
-            g.translate(-cx, -cy, -cz);
-            g.mul(anchorInvRigid);
+            g.mul(placement.poseMatrix());
             stowedPreviewMatrix = g;
             // G = 均匀缩放 × 旋转 × 平移；getNormalizedRotation 不会去除缩放（带缩放会得到错误四元数导致部件各自绕轴转偏、看起来断开），
             // 必须先按列长还原为纯旋转矩阵再取四元数。
@@ -5303,6 +5335,70 @@ public final class ClientWorkbenchUI {
             stowedPreviewScale = scl;
             Matrix4f rotOnly = new Matrix4f(g).scale(1f / scl);
             stowedPreviewRotationQuat.set(rotOnly.getUnnormalizedRotation(new Quaternionf()).normalize());
+            updateStowedSocketGuides(placement);
+        }
+
+        /** 更新入鞘预览中的握点块（青）与拔出方向条（橙，长度=拔刀行程）。 */
+        private void updateStowedSocketGuides(com.morrow.glorymod.weapon.SheathSocket.Placement placement) {
+            if (!stowedPreviewActive() || placement == null) {
+                return;
+            }
+            ensureStowedSocketGuides();
+            if (stowedGuideGrip == null || stowedGuideAxis == null) {
+                return;
+            }
+            Vector3f gripBody = placement.gripPos();
+            Vector3f drawBody = placement.drawDirection();
+            // 身体局部空间（+Y 向下、-Z 向前）→ 预览世界（+Y 向上、+Z 为玩家正面）：绕 X 翻转 Y/Z 并抬到颈部基准 1.55
+            Vector3f gripPv = new Vector3f(gripBody.x, 1.55f - gripBody.y, -gripBody.z);
+            Vector3f dirPv = new Vector3f(drawBody.x, -drawBody.y, -drawBody.z);
+            if (dirPv.lengthSquared() < 1e-8f) {
+                dirPv.set(0f, 1f, 0f);
+            }
+            dirPv.normalize();
+            Vector3f gripPos = new Vector3f(anchor.x + gripPv.x, anchor.y + gripPv.y, anchor.z + gripPv.z);
+            Quaternionf gripRot = new Quaternionf().rotationX((float) Math.PI)
+                    .mul(placement.gripRot()).normalize();
+            stowedGuideGrip.transform().position(gripPos);
+            stowedGuideGrip.transform().rotation(gripRot);
+            stowedGuideGrip.transform().localScale(new Vector3f(1f, 1f, 1f));
+
+            float len = Math.max(0.2f, Math.min(2.5f, placement.pullDistance()));
+            Quaternionf axisRot = new Quaternionf()
+                    .rotationTo(new Vector3f(0f, 1f, 0f), dirPv).normalize();
+            stowedGuideAxis.transform().position(new Vector3f(gripPos).fma(len * 0.5f, dirPv));
+            stowedGuideAxis.transform().rotation(axisRot);
+            stowedGuideAxis.transform().localScale(new Vector3f(1f, len, 1f));
+        }
+
+        private void ensureStowedSocketGuides() {
+            try {
+                if (stowedGuideGrip == null) {
+                    stowedGuideGrip = createSocketGuide("__socket_grip",
+                            PartMeshData.cube(0.05f, 0.05f, 0.05f, ""), 0xE800E5FF);
+                }
+                if (stowedGuideAxis == null) {
+                    stowedGuideAxis = createSocketGuide("__socket_axis",
+                            PartMeshData.cube(0.022f, 1.0f, 0.022f, ""), 0xE8FF9F1C);
+                }
+            } catch (Throwable failure) {
+                GloryForge.LOGGER.warn("[glory_forge] stowed socket guide failed: {}", failure.toString());
+                stowedGuideGrip = null;
+                stowedGuideAxis = null;
+            }
+        }
+
+        private PartSceneObject createSocketGuide(String id, PartMeshData mesh, int argb) {
+            PartState fake = new PartState(id, "sheath",
+                    ResourceLocation.fromNamespaceAndPath(GloryForge.MODID, "standard_sheath"),
+                    "", 100, List.of(), List.of(), TransformData.IDENTITY, false);
+            PartSceneObject o = new PartSceneObject(fake, mesh);
+            o.setSolidPreview(true, argb);
+            o.transform().position(new Vector3f(anchor.x, anchor.y + 1f, anchor.z));
+            o.transform().rotation(new Quaternionf());
+            o.transform().localScale(new Vector3f(1f, 1f, 1f));
+            editor.addSceneObject(o);
+            return o;
         }
 
         private void toggleStowedPreview(boolean on) {
@@ -5320,7 +5416,9 @@ public final class ClientWorkbenchUI {
                 syncStowedGizmoFromLocal();
                 updateGizmoTarget();
                 frameStowedPreview();
-                setStatus("入鞘预览：半透明方块为人体参考；拖动 3D 操纵器可直接微调武器入鞘姿态（自动保存）", false);
+                String socketHint = stowedPlacement == null ? ""
+                        : String.format(java.util.Locale.ROOT, "；青块=握点，橙条=拔出方向(行程≈%.2f)", stowedPlacement.pullDistance());
+                setStatus("入鞘预览：半透明方块为人体参考；拖动 3D 操纵器可直接微调武器入鞘姿态（自动保存）" + socketHint, false);
             } else {
                 editor.setTransformGizmoTarget(null);
                 updateGizmoTarget();
@@ -5492,12 +5590,13 @@ public final class ClientWorkbenchUI {
 
         private boolean isStowedGuide(PartSceneObject obj) {
             return obj != null && (obj == stowedGuideTorso || obj == stowedGuideLegs || obj == stowedGuideHead
-                    || obj == stowedGuideVisor || obj == stowedGuideChestMark);
+                    || obj == stowedGuideVisor || obj == stowedGuideChestMark
+                    || obj == stowedGuideGrip || obj == stowedGuideAxis);
         }
 
         private void removeStowedBodyGuide() {
             for (PartSceneObject o : new PartSceneObject[]{stowedGuideTorso, stowedGuideLegs, stowedGuideHead,
-                    stowedGuideVisor, stowedGuideChestMark}) {
+                    stowedGuideVisor, stowedGuideChestMark, stowedGuideGrip, stowedGuideAxis}) {
                 if (o != null) {
                     try { editor.removeSceneObject(o); } catch (Throwable ignored) {}
                 }
@@ -5507,6 +5606,9 @@ public final class ClientWorkbenchUI {
             stowedGuideHead = null;
             stowedGuideVisor = null;
             stowedGuideChestMark = null;
+            stowedGuideGrip = null;
+            stowedGuideAxis = null;
+            stowedPlacement = null;
         }
 
         private void frameStowedPreview() {
@@ -5522,7 +5624,7 @@ public final class ClientWorkbenchUI {
             boolean any = false;
             List<PartSceneObject> all = new ArrayList<>(objects.values());
             for (PartSceneObject g : new PartSceneObject[]{stowedGuideTorso, stowedGuideLegs, stowedGuideHead,
-                    stowedGuideVisor, stowedGuideChestMark}) {
+                    stowedGuideVisor, stowedGuideChestMark, stowedGuideGrip, stowedGuideAxis}) {
                 if (g != null) all.add(g);
             }
             Vector3f tmp = new Vector3f();

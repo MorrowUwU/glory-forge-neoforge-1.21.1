@@ -14,6 +14,7 @@ import com.morrow.glorymod.part.Finish;
 import com.morrow.glorymod.part.PartState;
 import com.morrow.glorymod.part.RunePattern;
 import com.morrow.glorymod.part.RuneTuning;
+import com.morrow.glorymod.part.TransformData;
 import com.morrow.glorymod.polish.Blemishes;
 import com.morrow.glorymod.polish.PolishCharge;
 import com.morrow.glorymod.polish.PolishState;
@@ -590,14 +591,20 @@ public final class CraftScreen extends Screen {
 
     private ClientWorkbenchUI.CraftPartPreview reshapedPreview(){
         if(preview==null||preview.mesh()==null)return null;
+        TransformData tf=ClientWorkbenchUI.craftPartRenderTransform(v.part());
         int key=Float.floatToIntBits(shape[0]);
         key=key*31+Float.floatToIntBits(shape[1]);
         key=key*31+Float.floatToIntBits(shape[2]);
         key=key*31+Float.floatToIntBits(shape[3]);
+        key=key*31+tf.hashCode();
         if(shapeCache!=null&&key==shapeCacheKey)return shapeCache;
         PartMeshData nm=com.morrow.glorymod.geometry.MeshOps.reshape(preview.mesh(),shape[0],shape[1],shape[2],shape[3]).orElse(null);
         shapeCacheKey=key;
-        shapeCache=nm==null?null:new ClientWorkbenchUI.CraftPartPreview(BakedPartMesh.bake(nm),nm,preview.looks());
+        if(nm==null){shapeCache=null;return null;}
+        // 原始网格保留给服务端改形/体积/攻击距离估算；显示网格按部件实际变换烘焙，预览形状与成品一致（docs/71）
+        var disp=com.morrow.glorymod.geometry.PartRenderSpace.displayMesh(nm,tf);
+        shapeCache=new ClientWorkbenchUI.CraftPartPreview(BakedPartMesh.bake(nm),nm,preview.looks(),
+                disp!=null?disp.data():nm,disp!=null?disp.baked():BakedPartMesh.bake(nm));
         return shapeCache;
     }
 
@@ -607,6 +614,16 @@ public final class CraftScreen extends Screen {
         double newVol=com.morrow.glorymod.geometry.MeshOps.volume(newMesh);
         double ratio=oldVol>1e-9?newVol/oldVol:1.0;
         return com.morrow.glorymod.part.PartReshape.scaleFills(part.fills(),ratio);
+    }
+
+    private PartMeshData displayMeshOf(ClientWorkbenchUI.CraftPartPreview pv){
+        if(pv==null)return null;
+        return pv.displayMesh()!=null?pv.displayMesh():pv.mesh();
+    }
+
+    /** 当前预览的显示网格（已按部件实际变换烘焙旋转+缩放，铭文/宝石/瑕疵图层与成品同一坐标系）。 */
+    private PartMeshData displayMesh(){
+        return displayMeshOf(preview);
     }
 
     private static float round2(float v){
@@ -732,8 +749,8 @@ public final class CraftScreen extends Screen {
     private List<Blemishes.Spot> polishSessionSpots(){
         if(part==null)return List.of();
         // 面数必须与 3D 渲染的网格一致（试炼 View 曾发 0 导致只按 1 个面生成，与编辑页瑕疵位置/种类完全不同）
-        int faces=preview!=null&&preview.mesh()!=null&&!preview.mesh().faces().isEmpty()
-                ?preview.mesh().faces().size():Math.max(1,v.faces());
+        int faces=preview!=null&&displayMesh()!=null&&!displayMesh().faces().isEmpty()
+                ?displayMesh().faces().size():Math.max(1,v.faces());
         if(polishTrialMode()){
             if(t.polishMode==0){
                 var all=Blemishes.spots(part,faces);
@@ -758,7 +775,7 @@ public final class CraftScreen extends Screen {
 
     private float[] spotScreenPos(Blemishes.Spot sp){
         if(preview==null)return null;
-        PartMeshData mesh=preview.mesh();
+        PartMeshData mesh=displayMesh();
         FaceBasis b=FaceBasis.of(mesh,sp.face());if(b==null)return null;
         float[] c=b.anchorLocal(sp.u(),sp.v());float[] w=b.toWorld(c[0],c[1],0.002f);
         float[] bd=mesh.bounds();
@@ -836,7 +853,7 @@ public final class CraftScreen extends Screen {
 
     private float[] worldToScreen(float[] w){
         if(preview==null||w==null)return null;
-        PartMeshData mesh=preview.mesh();
+        PartMeshData mesh=displayMesh();
         float[] bd=mesh.bounds();
         float cx=(bd[0]+bd[3])/2f,cy=(bd[1]+bd[4])/2f,cz=(bd[2]+bd[5])/2f;
         float span=Math.max(1e-4f,Math.max(bd[3]-bd[0],Math.max(bd[4]-bd[1],bd[5]-bd[2])));
@@ -877,8 +894,8 @@ public final class CraftScreen extends Screen {
     }
 
     private void ensureFoam(){
-        if(preview==null||preview.mesh()==null)return;
-        PartMeshData mesh=preview.mesh();
+        if(preview==null||displayMesh()==null)return;
+        PartMeshData mesh=displayMesh();
         int key=System.identityHashCode(mesh)*31+mesh.faces().size()*7+mesh.vertices().size();
         if(foamPoints==null||foamState==null||foamMeshKey!=key){
             foamPoints=buildFoamPoints(mesh);foamState=new byte[foamPoints.size()];foamMeshKey=key;foamPhase=-1;
@@ -1264,14 +1281,14 @@ public final class CraftScreen extends Screen {
     /** 切换纹饰所在面，并把预览转到该面朝外，便于在背面等不可见面刻纹饰。 */
     private void cycleFace(){
         if(preview==null)return;
-        int n=preview.mesh().faces().size();
+        int n=displayMesh().faces().size();
         if(n<=0)return;
         setFace((face+1)%n);
     }
 
     private void setFace(int target){
         if(preview==null)return;
-        var faces=preview.mesh().faces();
+        var faces=displayMesh().faces();
         if(target<0||target>=faces.size())return;
         face=target;
         alignPreviewToFace();
@@ -1280,8 +1297,9 @@ public final class CraftScreen extends Screen {
     }
 
     private void alignPreviewToFace(){
-        if(preview==null||face<0||face>=preview.mesh().faces().size())return;
-        var n=com.morrow.glorymod.geometry.MeshOps.faceNormal(preview.mesh(),preview.mesh().faces().get(face));
+        if(preview==null||face<0||face>=displayMesh().faces().size())return;
+        PartMeshData mesh=displayMesh();
+        var n=com.morrow.glorymod.geometry.MeshOps.faceNormal(mesh,mesh.faces().get(face));
         previewRot.set(baseRotation());
         if(n!=null)previewRot.mul(new Quaternionf().rotationTo(new Vector3f(n),new Vector3f(0f,0f,1f)));
     }
@@ -1292,7 +1310,10 @@ public final class CraftScreen extends Screen {
 
     private void renderPreview(GuiGraphics g,ClientWorkbenchUI.CraftPartPreview pv){
         if(pv==null)return;
-        BakedPartMesh baked=pv.baked();PartMeshData mesh=pv.mesh();
+        // docs/71：始终用按部件实际变换（当前形态旋转 + 有效缩放）烘焙后的显示网格与图层，
+        // 预览看到的部件形状/贴花与成品武器里的实际部件一致（不再忽略蓝图中的部件缩放）。
+        BakedPartMesh baked=pv.displayBaked()!=null?pv.displayBaked():pv.baked();
+        PartMeshData mesh=displayMeshOf(pv);
         if(baked==null||mesh==null||baked.quads().isEmpty())return;
         float[] b=mesh.bounds();
         float cx=(b[0]+b[3])/2f,cy=(b[1]+b[4])/2f,cz=(b[2]+b[5])/2f;
@@ -1375,7 +1396,7 @@ public final class CraftScreen extends Screen {
     /** 三维预览命中：取屏幕投影后最近（深度最大）的面，并换算为面内归一化中心 (posU,posV)。 */
     private void pickOnPreview(double mX,double mY){
         if(preview==null||pvSize<=0)return;
-        PartMeshData mesh=preview.mesh();
+        PartMeshData mesh=displayMesh();
         float[] b=mesh.bounds();
         Vector3f c=new Vector3f((b[0]+b[3])/2f,(b[1]+b[4])/2f,(b[2]+b[5])/2f);
         float span=Math.max(1e-4f,Math.max(b[3]-b[0],Math.max(b[4]-b[1],b[5]-b[2])));

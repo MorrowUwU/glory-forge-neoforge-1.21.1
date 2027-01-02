@@ -39,7 +39,23 @@ import net.neoforged.neoforge.client.event.RenderPlayerEvent;
 @EventBusSubscriber(modid = GloryForge.MODID, value = Dist.CLIENT)
 public final class StowedWeaponRenderer {
 
+    private static Boolean esLoadedCache;
+    private static boolean esAttachErrorLogged;
+
     private StowedWeaponRenderer() {
+    }
+
+    /** EntityStudio 是否已加载（仅在加载时才会触碰 {@link EsStowedAttachment} 的 ES 类型）。 */
+    private static boolean esLoaded() {
+        if (esLoadedCache == null) {
+            try {
+                esLoadedCache = net.neoforged.fml.ModList.get() != null
+                        && net.neoforged.fml.ModList.get().isLoaded("es");
+            } catch (Throwable ignored) {
+                esLoadedCache = false;
+            }
+        }
+        return esLoadedCache;
     }
 
     private record StowedView(ItemStack stack, boolean sheathOnly) {
@@ -66,20 +82,33 @@ public final class StowedWeaponRenderer {
         float scale = player.getScale();
         float bodyYaw = Mth.rotLerp(partial, player.yBodyRotO, player.yBodyRot);
         ps.pushPose();
-        ps.scale(scale, scale, scale);
-        ps.mulPose(Axis.YP.rotationDegrees(180.0F - bodyYaw));
-        ps.scale(-1.0F, -1.0F, 1.0F);
-        // 与 PlayerRenderer.scale 一致（玩家模型 0.9375 缩放），避免挂点整体偏移
-        ps.scale(0.9375F, 0.9375F, 0.9375F);
-        ps.translate(0.0F, -1.501F, 0.0F);
-        PlayerModel<?> model = event.getRenderer().getModel();
-        model.body.translateAndRotate(ps);
-        // 身体（body）模型局部空间：+Y 向下，-Z 向前，+X 为玩家左侧；1 单位 = 1 格
-        switch (BlueprintStowed.normalizeAnchor(st.anchor())) {
-            case BlueprintStowed.WAIST_RIGHT -> ps.translate(-0.30f, 0.62f, 0.04f);
-            case BlueprintStowed.BACK -> ps.translate(0.0f, 0.42f, 0.22f);
-            default -> ps.translate(0.30f, 0.62f, 0.04f);
+        // docs/71：若玩家由 EntityStudio（es:player 等 body 挂载）驱动，原版 PlayerModel.body 不再随动画运动；
+        // 改把挂点绑定到 ES 骨架的 hips/chest 骨骼（含侧移/行走的骨盆位移与扭转），避免侧着走时刀鞘偏离身体。
+        boolean esFrame = false;
+        if (esLoaded()) {
+            try {
+                esFrame = EsStowedAttachment.applyBodyFrame(player, ps, st.anchor(), partial);
+            } catch (Throwable failure) {
+                if (!esAttachErrorLogged) {
+                    esAttachErrorLogged = true;
+                    GloryForge.LOGGER.warn("[glory_forge] ES stowed attachment failed, fallback to vanilla body: {}",
+                            failure.toString());
+                }
+            }
         }
+        if (!esFrame) {
+            ps.scale(scale, scale, scale);
+            ps.mulPose(Axis.YP.rotationDegrees(180.0F - bodyYaw));
+            ps.scale(-1.0F, -1.0F, 1.0F);
+            // 与 PlayerRenderer.scale 一致（玩家模型 0.9375 缩放），避免挂点整体偏移
+            ps.scale(0.9375F, 0.9375F, 0.9375F);
+            ps.translate(0.0F, -1.501F, 0.0F);
+            PlayerModel<?> model = event.getRenderer().getModel();
+            model.body.translateAndRotate(ps);
+        }
+        // 身体（body）模型局部空间：+Y 向下，-Z 向前，+X 为玩家左侧；1 单位 = 1 格（与 SheathSocket 共用常量）
+        float[] anchorOffset = com.morrow.glorymod.weapon.SheathSocket.anchorOffset(st.anchor());
+        ps.translate(anchorOffset[0], anchorOffset[1], anchorOffset[2]);
         WeaponBlueprintRenderer.renderStowed(ps, buffer, stowed, event.getPackedLight(), OverlayTexture.NO_OVERLAY,
                 view.sheathOnly());
         ps.popPose();

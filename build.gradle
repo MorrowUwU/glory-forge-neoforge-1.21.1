@@ -44,11 +44,21 @@ repositories {
         url = uri('https://libraries.minecraft.net')
     }
     // LDLib2 (LowDragLib2) 2.2.x for 1.21.1
+    // LDLib2 / EntityStudio (com.lowdragmc.*): FirstDark Snapshots
     maven {
         name = 'FirstDark Snapshots'
         url = uri('https://maven.firstdark.dev/snapshots')
         content {
             includeGroupByRegex 'com\\.lowdragmc(\\..*)?'
+        }
+    }
+    // EntityStudio 传递依赖：jgltf（OBJ/glTF 解析）与 Jackson
+    maven {
+        name = 'Maven Central (EntityStudio deps)'
+        url = uri('https://repo1.maven.org/maven2')
+        content {
+            includeGroupByRegex 'de\\.javagl(\\..*)?'
+            includeGroupByRegex 'com\\.fasterxml\\.jackson(\\..*)?'
         }
     }
     // GeckoLib 4.x for 1.21.1
@@ -124,6 +134,15 @@ neoForge {
             programArguments.addAll '--mod', project.mod_id, '--all', '--output', file('src/generated/resources/').getAbsolutePath(), '--existing', file('src/main/resources/').getAbsolutePath()
         }
 
+        // EntityStudio 最小验证自动客户端（tools/es_verify.py 调用）：自动进入脚本准备的测试世界，
+        // 由 EsVerifyRunner 在客户端内执行 5 步验证并写出 build/es-verify/report.{md,json}。
+        esVerify {
+            client()
+            systemProperty 'glory.esverify', 'true'
+            systemProperty 'glory.esverify.out', file("${project.buildDir}/es-verify").absolutePath
+            programArguments.addAll '--quickPlaySingleplayer', 'es_verify_world'
+        }
+
         // applies to all the run configs above
         configureEach {
             // Recommended logging data for a userdev environment
@@ -137,6 +156,11 @@ neoForge {
             // You can set various levels here.
             // Please read: https://stackoverflow.com/questions/2031163/when-to-use-the-different-log-levels
             logLevel = org.slf4j.event.Level.DEBUG
+
+            // EntityStudio verification: point ES's asset directory at our source resources so
+            // files saved from the /es editor land directly in src/main/resources/assets/<modid>.
+            systemProperty "ldlib2.assets.${mod_id}",
+                    file("src/main/resources/assets/${mod_id}").absolutePath
         }
     }
 
@@ -165,6 +189,14 @@ sourceSets.main.resources { srcDir 'src/generated/resources' }
 // "optional", meaning it will not be pulled by dependents of this mod.
 configurations {
     runtimeClasspath.extendsFrom localRuntime
+
+    // EntityStudio 21.0.0.6.beta requires LDLib2 2.2.54.a, but KilaGraph's POM asks for 2.2.54 and
+    // Gradle orders "2.2.54" > "2.2.54.a"; force the ".a" build so ES runs against the version it expects.
+    configureEach {
+        resolutionStrategy {
+            force "com.lowdragmc.ldlib2:ldlib2-neoforge-${minecraft_version}:${ldlib2_version}"
+        }
+    }
 }
 
 dependencies {
@@ -174,6 +206,10 @@ dependencies {
 
     // GeckoLib 4.7+ (in-game weapon rendering, form-switch animations, triggerable animations).
     implementation "software.bernie.geckolib:geckolib-neoforge-${minecraft_version}:${geckolib_version}"
+
+    // EntityStudio (optional integration verification build, see docs/design/68).
+    // Pulls KilaGraph / Photon 2 / MineBox3D / jgltf transitively; mods are discovered from the classpath.
+    implementation "com.lowdragmc.entitystudio:entitystudio-1.21.1:${entitystudio_version}"
 
     // Unit tests (JUnit 5)
     testImplementation platform('org.junit:junit-bom:5.10.2')
@@ -218,6 +254,7 @@ var generateModMetadata = tasks.register("generateModMetadata", ProcessResources
             mod_authors            : mod_authors,
             mod_description        : mod_description,
             ldlib2_version         : ldlib2_version,
+            ldlib2_min_version     : ldlib2_min_version,
             geckolib_version       : geckolib_version
     ]
     inputs.properties replaceProperties
@@ -247,6 +284,11 @@ publishing {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8' // Use the UTF-8 charset for Java compilation
+}
+
+// 自动化验证探针（client/verify）只用于开发运行；不进入发布 jar（运行期仍可从 build/classes 加载）。
+jar {
+    exclude 'com/morrow/glorymod/client/verify/**'
 }
 
 tasks.named('test', Test).configure {

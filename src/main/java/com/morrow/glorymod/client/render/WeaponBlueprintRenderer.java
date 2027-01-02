@@ -48,10 +48,31 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
     static final class CachedMesh {
         final PartMeshData data;
         final BakedPartMesh baked;
+        // docs/71：部件非均匀缩放烘焙后的网格缓存（键=三轴缩放；少量 LRU，避免逐帧重复缩放顶点）
+        private record ScaleKey(float sx, float sy, float sz) {
+        }
+        private final Map<ScaleKey, com.morrow.glorymod.geometry.PartRenderSpace.RenderMesh> scaledCache =
+                new LinkedHashMap<>(4, 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(Map.Entry<ScaleKey, com.morrow.glorymod.geometry.PartRenderSpace.RenderMesh> eldest) {
+                        return size() > 8;
+                    }
+                };
 
         CachedMesh(PartMeshData data) {
             this.data = data;
             this.baked = BakedPartMesh.bake(data);
+        }
+
+        synchronized com.morrow.glorymod.geometry.PartRenderSpace.RenderMesh scaledMesh(float sx, float sy, float sz) {
+            ScaleKey key = new ScaleKey(sx, sy, sz);
+            var hit = scaledCache.get(key);
+            if (hit != null) {
+                return hit;
+            }
+            var rm = com.morrow.glorymod.geometry.PartRenderSpace.scaleRenderMesh(data, baked, sx, sy, sz);
+            scaledCache.put(key, rm);
+            return rm;
         }
     }
 
@@ -117,9 +138,15 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
             java.util.Set<String> sheathIds = com.morrow.glorymod.weapon.SheathState.sheathPartIds(stack, parts);
             drawParts = parts.stream().filter(p -> !sheathIds.contains(p.partId())).toList();
         }
+        // docs/69：带鞘武器的手持归一化基准必须与入鞘渲染一致（全部部件，含鞘），否则拔刀交接时刀身大小会跳变；
+        // 非带鞘武器保持原行为（仅按实际绘制部件，双持时排除左手组）。
+        List<PartState> spanParts = sheathWeapon ? parts : drawParts;
         this.animatable = (ModularWeaponItem) stack.getItem();
         this.currentItemStack = stack;
         this.renderPerspective = transformType;
+        if (WeaponRenderProbe.ENABLED) {
+            WeaponRenderProbe.bewlrDrawn(transformType);
+        }
         WeaponForms forms = stack.get(ModDataComponents.WEAPON_FORMS.get());
         // docs/60 M5：双持生效且当前为主手上下文时只画右手组（左手组由 DualWieldRenderer 按左锚点/左手姿态单独绘制）
         com.morrow.glorymod.weapon.DualWield dualForRender = forms != null && forms.currentForm() != null
@@ -143,10 +170,10 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
         Map<String, TransformData> target = targetTransforms(parts, forms, baseMap);
         Map<String, TransformData> interpolated = interpolate(stack, target);
 
-        // 1) 解析每部件网格缓存与包围盒
+        // 1) 解析每部件网格缓存与包围盒（spanParts 可能包含不直接绘制的鞘部件，用于统一缩放基准）
         Map<String, CachedMesh> partMeshes = new HashMap<>();
         Map<String, float[]> localBounds = new HashMap<>();
-        for (PartState p : drawParts) {
+        for (PartState p : spanParts) {
             CachedMesh cm = cachedMesh(p, wm);
             if (cm != null) {
                 partMeshes.put(p.partId(), cm);
@@ -157,7 +184,7 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
         }
 
         // 2) 锚点变换的逆矩阵：把握持部件原点与朝向对齐到物品空间；再叠加上手部握点姿态偏移的逆矩阵（调整手持姿势同步到成品）
-        String anchorId = resolveAnchorId(drawParts, wm.handAnchorPartId());
+        String anchorId = resolveAnchorId(spanParts, wm.handAnchorPartId());
         TransformData anchorTf = interpolated.getOrDefault(anchorId, baseMap.getOrDefault(anchorId, TransformData.IDENTITY));
         TransformData ho = wm.handPoseOffset();
         Quaternionf hoq = new Quaternionf(ho.qx(), ho.qy(), ho.qz(), ho.qw()).normalize();
@@ -170,7 +197,7 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
         float bMaxX = -Float.MAX_VALUE, bMaxY = -Float.MAX_VALUE, bMaxZ = -Float.MAX_VALUE;
         float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, minZ = Float.MAX_VALUE;
         float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
-        for (PartState p : drawParts) {
+        for (PartState p : spanParts) {
             float[] b = localBounds.get(p.partId());
             TransformData tf = interpolated.getOrDefault(p.partId(), baseMap.getOrDefault(p.partId(), p.transform()));
             Matrix4f local = new Matrix4f(anchorInv).mul(toMatrix(tf));
@@ -248,18 +275,30 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
         for (PartState part : parts) {
             TransformData tf = transforms.getOrDefault(part.partId(), part.transform());
             poseStack.pushPose();
-            poseStack.mulPose(toMatrix(tf));
             CachedMesh cm = partMeshes.get(part.partId());
             if (cm != null) {
+                // docs/71：位姿只保留平移+旋转，部件缩放（sx/sy/sz）烘焙进网格顶点本身。
+                // 这样基础网格与铭文/宝石/瑕疵/光泽图层同处一个已缩放坐标系：最终外观与旧的 T*R*S 完全一致，
+                // 但按网格局部面基构建的贴花不再被父级非均匀缩放拉扁/拉长（铭文/宝石不变形）。
+                poseStack.mulPose(rigidMatrix(tf));
+                PartMeshData layerMesh = cm.data;
+                BakedPartMesh layerBaked = cm.baked;
+                if (!com.morrow.glorymod.geometry.PartRenderSpace.isUnitScale(tf.sx(), tf.sy(), tf.sz())) {
+                    var rm = cm.scaledMesh(tf.sx(), tf.sy(), tf.sz());
+                    layerMesh = rm.data();
+                    layerBaked = rm.baked();
+                }
                 Map<String, PartMaterialResolver.PartLook> looks =
-                        PartMaterialResolver.forItem(part.fills(), wm, cm.data);
-                PartMeshRenderer.drawMesh(poseStack, bufferSource, cm.baked, looks, packedLight,
+                        PartMaterialResolver.forItem(part.fills(), wm, layerMesh);
+                PartMeshRenderer.drawMesh(poseStack, bufferSource, layerBaked, looks, packedLight,
                         packedOverlay, part.finish().glow() && part.finish().runeCount() > 0);
-                PartMeshRenderer.stickers(poseStack, bufferSource, cm.data, part, packedLight);
-                PartMeshRenderer.gemLayer(poseStack, bufferSource, cm.data, part, packedLight);
-                PartMeshRenderer.runeLayer(poseStack, bufferSource, cm.data, part, packedLight);
-                PartMeshRenderer.glossLayer(poseStack, bufferSource, cm.data, part, packedLight);
+                PartMeshRenderer.stickers(poseStack, bufferSource, layerMesh, part, packedLight);
+                PartMeshRenderer.gemLayer(poseStack, bufferSource, layerMesh, part, packedLight);
+                PartMeshRenderer.runeLayer(poseStack, bufferSource, layerMesh, part, packedLight);
+                PartMeshRenderer.glossLayer(poseStack, bufferSource, layerMesh, part, packedLight);
             } else {
+                // 无网格的兜底方块仍走完整 T*R*S 位姿（尺寸未烘焙缩放）
+                poseStack.mulPose(toMatrix(tf));
                 float[] b = localBounds.getOrDefault(part.partId(), fallbackBounds(part));
                 PartMaterialResolver.PartLook look = PartMaterialResolver.singleLook(part.fills(), null, "solid");
                 PartMeshRenderer.drawTexturedCube(poseStack, bufferSource,
@@ -292,13 +331,16 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
             return;
         }
         List<PartState> parts = progress.parts();
+        java.util.Set<String> sheathIds = com.morrow.glorymod.weapon.SheathState.sheathPartIds(stack, parts);
         List<PartState> drawParts = parts;
         if (sheathOnly) {
-            java.util.Set<String> sheathIds = com.morrow.glorymod.weapon.SheathState.sheathPartIds(stack, parts);
             drawParts = parts.stream().filter(p -> sheathIds.contains(p.partId())).toList();
             if (drawParts.isEmpty()) {
                 return;
             }
+        }
+        if (WeaponRenderProbe.ENABLED) {
+            WeaponRenderProbe.stowedDrawn(sheathOnly);
         }
         WeaponForms forms = stack.get(ModDataComponents.WEAPON_FORMS.get());
         Map<String, TransformData> transforms = forms != null ? forms.basePartTransforms(parts) : fallbackBaseMap(parts);
@@ -314,44 +356,19 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
                 localBounds.put(p.partId(), fallbackBounds(p));
             }
         }
-        String anchorId = resolveAnchorId(parts, wm.handAnchorPartId());
-        TransformData anchorTf = transforms.getOrDefault(anchorId, TransformData.IDENTITY);
-        TransformData ho = wm.handPoseOffset();
-        Quaternionf hoq = new Quaternionf(ho.qx(), ho.qy(), ho.qz(), ho.qw()).normalize();
-        Matrix4f handOffsetInv = new Matrix4f().translate(ho.px(), ho.py(), ho.pz()).rotate(hoq).invert();
-        Matrix4f anchorInv = new Matrix4f(handOffsetInv).mul(new Matrix4f(rigidMatrix(anchorTf)).invert());
-
-        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, minZ = Float.MAX_VALUE;
-        float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
-        for (PartState p : parts) {
-            float[] b = localBounds.get(p.partId());
-            Matrix4f local = new Matrix4f(anchorInv).mul(toMatrix(transforms.getOrDefault(p.partId(), p.transform())));
-            for (int cx = 0; cx < 2; cx++) {
-                for (int cy = 0; cy < 2; cy++) {
-                    for (int cz = 0; cz < 2; cz++) {
-                        Vector3f v = new Vector3f(cx == 0 ? b[0] : b[3], cy == 0 ? b[1] : b[4], cz == 0 ? b[2] : b[5]);
-                        local.transformPosition(v);
-                        minX = Math.min(minX, v.x);
-                        minY = Math.min(minY, v.y);
-                        minZ = Math.min(minZ, v.z);
-                        maxX = Math.max(maxX, v.x);
-                        maxY = Math.max(maxY, v.y);
-                        maxZ = Math.max(maxZ, v.z);
-                    }
-                }
-            }
+        // docs/69：与编辑器预览、ES 拔刀 Socket 共用同一套入鞘放置计算（SheathSocket）
+        com.morrow.glorymod.weapon.SheathSocket.Placement placement =
+                com.morrow.glorymod.weapon.SheathSocket.compute(parts, transforms, wm.handAnchorPartId(), stowed,
+                        sheathIds, p -> localBounds.get(p.partId()));
+        if (placement == null) {
+            return;
         }
-        float span = Math.max(0.001f, Math.max(maxX - minX, Math.max(maxY - minY, maxZ - minZ)));
-        float uniformScale = Math.max(0.02f, Math.min(8f, 1.05f / span));
-        // 以包围盒中心为锚点，让挂点变换围绕武器中部摆动（更符合腰间/背后佩戴的直觉）
-        // docs/67 修订：S * T(-C) * anchorInv 才真正把包围盒中心放到挂点；此前 T(-C)*S*anchorInv 会偏移 (S-1)C
-        Matrix4f root = new Matrix4f().scale(uniformScale)
-                .translate(-(minX + maxX) * 0.5f, -(minY + maxY) * 0.5f, -(minZ + maxZ) * 0.5f)
-                .mul(anchorInv);
-
-        Matrix4f pose = toMatrix(stowed.transform());
-        pose.mul(new Matrix4f().rotate(new Quaternionf().rotationZ((float) Math.PI)));
-        pose.mul(root);
+        Matrix4f pose = placement.poseMatrix();
+        if (WeaponRenderProbe.ENABLED) {
+            TransformData anchorTf = transforms.getOrDefault(placement.anchorId(), TransformData.IDENTITY);
+            WeaponRenderProbe.recordStowedPlacement(pose,
+                    new Vector3f(anchorTf.px(), anchorTf.py(), anchorTf.pz()), sheathOnly);
+        }
         poseStack.pushPose();
         poseStack.mulPose(pose);
         drawParts(poseStack, bufferSource, drawParts, partMeshes, localBounds, transforms, wm,
@@ -595,21 +612,7 @@ public class WeaponBlueprintRenderer extends GeoItemRenderer<ModularWeaponItem> 
     }
 
     private static String resolveAnchorId(List<PartState> parts, String declared) {
-        if (declared != null && !declared.isEmpty()) {
-            for (PartState p : parts) {
-                if (declared.equals(p.partId())) {
-                    return declared;
-                }
-            }
-        }
-        for (String slot : new String[]{"grip", "handle"}) {
-            for (PartState p : parts) {
-                if (slot.equals(p.slot())) {
-                    return p.partId();
-                }
-            }
-        }
-        return parts.get(0).partId();
+        return com.morrow.glorymod.weapon.SheathSocket.resolveAnchorId(parts, declared);
     }
 
     private static Matrix4f toMatrix(TransformData t) {

@@ -57,6 +57,12 @@ public final class PartSceneObject extends SceneObject implements ISceneRenderin
     private final String partId;
     private PartMeshData meshData;
     private BakedPartMesh bakedMesh;
+    // docs/71：部件场景对象带非均匀局部缩放时，把缩放烘焙进临时网格再以「撤销缩放」的位姿绘制，
+    // 使铭文/宝石/光泽等面局部图层与缩放后的网格同处一个坐标系（贴花不被非均匀缩放拉扁/拉长）。
+    private PartMeshData scaledMeshData;
+    private BakedPartMesh scaledBakedMesh;
+    private PartMeshData scaledSource;
+    private float scaledSx = 1f, scaledSy = 1f, scaledSz = 1f;
     private Map<String, PartMaterialResolver.PartLook> looks = Map.of();
     private float sizeX = 0.2f;
     private float sizeY = 0.5f;
@@ -492,16 +498,57 @@ public final class PartSceneObject extends SceneObject implements ISceneRenderin
         return true;
     }
 
+    private boolean ensureScaledMesh(float sx, float sy, float sz) {
+        if (meshData == null) {
+            return false;
+        }
+        if (scaledSource == meshData && scaledBakedMesh != null
+                && Math.abs(scaledSx - sx) < 1e-6f && Math.abs(scaledSy - sy) < 1e-6f && Math.abs(scaledSz - sz) < 1e-6f) {
+            return true;
+        }
+        PartMeshData scaled = com.morrow.glorymod.geometry.PartRenderSpace.scaleMesh(meshData, sx, sy, sz);
+        if (scaled == meshData) {
+            return false;
+        }
+        scaledMeshData = scaled;
+        scaledBakedMesh = BakedPartMesh.bake(scaled);
+        scaledSource = meshData;
+        scaledSx = sx;
+        scaledSy = sy;
+        scaledSz = sz;
+        return true;
+    }
+
     @Override
     public void drawInternal(PoseStack poseStack, MultiBufferSource buffer, float partialTick) {
         int light = 0xF000F0;
-        if (bakedMesh != null && !bakedMesh.quads().isEmpty()) {
-            PartMeshRenderer.drawMesh(poseStack, buffer, bakedMesh, looks, light, lastPart!=null && lastPart.finish().glow() && lastPart.finish().runeCount() > 0);
-            if(lastPart!=null && meshData!=null){
-                PartMeshRenderer.stickers(poseStack,buffer,meshData,lastPart,light);
-                PartMeshRenderer.gemLayer(poseStack,buffer,meshData,lastPart,light);
-                PartMeshRenderer.runeLayer(poseStack,buffer,meshData,lastPart,light);
-                PartMeshRenderer.glossLayer(poseStack,buffer,meshData,lastPart,light);
+        PartMeshData layerMesh = meshData;
+        BakedPartMesh layerBaked = bakedMesh;
+        boolean cancelScale = false;
+        Vector3f ls = transform().localScale();
+        if (meshData != null && bakedMesh != null && ls != null
+                && !com.morrow.glorymod.geometry.PartRenderSpace.isUnitScale(ls.x, ls.y, ls.z)
+                && Math.abs(ls.x) > 1e-4f && Math.abs(ls.y) > 1e-4f && Math.abs(ls.z) > 1e-4f
+                && ensureScaledMesh(ls.x, ls.y, ls.z)) {
+            layerMesh = scaledMeshData;
+            layerBaked = scaledBakedMesh;
+            cancelScale = true;
+        }
+        if (layerBaked != null && !layerBaked.quads().isEmpty()) {
+            if (cancelScale) {
+                poseStack.pushPose();
+                // 场景对象位姿末尾是 localScale(sx,sy,sz)；右乘其逆再画已缩放网格，世界结果不变，图层基于缩放后的网格保持形状
+                poseStack.scale(1f / ls.x, 1f / ls.y, 1f / ls.z);
+            }
+            PartMeshRenderer.drawMesh(poseStack, buffer, layerBaked, looks, light, lastPart!=null && lastPart.finish().glow() && lastPart.finish().runeCount() > 0);
+            if(lastPart!=null && layerMesh!=null){
+                PartMeshRenderer.stickers(poseStack,buffer,layerMesh,lastPart,light);
+                PartMeshRenderer.gemLayer(poseStack,buffer,layerMesh,lastPart,light);
+                PartMeshRenderer.runeLayer(poseStack,buffer,layerMesh,lastPart,light);
+                PartMeshRenderer.glossLayer(poseStack,buffer,layerMesh,lastPart,light);
+            }
+            if (cancelScale) {
+                poseStack.popPose();
             }
         } else {
             PartMaterialResolver.PartLook look = fallbackLook != null ? fallbackLook
